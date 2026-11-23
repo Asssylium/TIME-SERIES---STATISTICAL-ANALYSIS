@@ -286,11 +286,12 @@ class ApiPrizeSourceTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_json())
         return response.get_json()["record"]
 
-    def test_confirmation_accepts_only_prospective_top3(self):
+    def test_confirmation_accepts_prospective_top3_and_rejects_ineligible_target(self):
         record = self.confirm_top3()
         self.assertEqual(record["target_date"], "2026-04-16")
         self.assertEqual(record["numbers"], ["01", "02", "03"])
-        self.assertEqual(record["record_version"], 1)
+        self.assertEqual(record["record_version"], 2)
+        self.assertEqual(record["confirmation_kind"], "prospective")
         self.assertEqual(len(record["confirmation_id"]), 64)
 
         invalid = [
@@ -299,11 +300,9 @@ class ApiPrizeSourceTests(unittest.TestCase):
                 "target_date": "2026-04-16", "data_through_date": "2026-04-15",
                 "numbers": ["01", "02", "03", "04", "05"],
             },
-            {
-                "source": "live", "model_id": "poisson_prize_90d", "top_k": 3,
-                "target_date": "2026-04-15", "data_through_date": "2026-04-14",
-                "numbers": ["01", "02", "03"],
-            },
+            {"source": "live", "model_id": "poisson_prize_90d", "top_k": 3,
+             "target_date": "2026-04-17", "data_through_date": "2026-04-16",
+             "numbers": ["01", "02", "03"]},
         ]
         for body in invalid:
             with self.subTest(body=body), patch.object(
@@ -311,6 +310,34 @@ class ApiPrizeSourceTests(unittest.TestCase):
             ):
                 response = api.app.test_client().post("/api/confirmed/confirm", json=body)
             self.assertEqual(response.status_code, 400, response.get_json())
+
+    def test_retrospective_confirmations_settle_each_model_against_actual_draw(self):
+        records = []
+        with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source):
+            client = api.app.test_client()
+            for model in ("poisson_prize_90d", "plain_frequency_90d", "factored_eb"):
+                response = client.post("/api/confirmed/confirm", json={
+                    "source": "live", "model_id": model, "top_k": 3,
+                    "target_date": "2026-04-15", "data_through_date": "2026-04-14",
+                    "numbers": ["01", "02", "03"],
+                })
+                self.assertEqual(response.status_code, 200, response.get_json())
+                record = response.get_json()["record"]
+                self.assertEqual(record["confirmation_kind"], "retrospective")
+                records.append(record)
+            response = client.post("/api/confirmed/settle", json={"source": "live", "forecasts": records})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        payload = response.get_json()
+        self.assertEqual(payload["analytics"]["retrospective_count"], 3)
+        self.assertEqual(payload["analytics"]["settled_count"], 3)
+        self.assertEqual({item["model_id"] for item in payload["analytics"]["models"]},
+                         {"poisson_prize_90d", "plain_frequency_90d", "factored_eb"})
+        actual = self.frequency.loc[pd.Timestamp("2026-04-15")]
+        expected_occurrences = sum(int(actual[f"{n:02d}"]) for n in (1, 2, 3))
+        for row in payload["records"]:
+            self.assertEqual(row["paid_occurrences"], expected_occurrences)
+            self.assertEqual(row["receipts"], expected_occurrences * 99_000)
+            self.assertEqual(row["profit"], expected_occurrences * 99_000 - 81_000)
 
     def test_confirmed_settlement_scores_only_saved_forecast(self):
         record = self.confirm_top3()
@@ -368,6 +395,19 @@ class ApiPrizeSourceTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 400)
         self.assertIn("integrity", response.get_json()["error"])
+
+    def test_legacy_browser_confirmation_remains_settleable(self):
+        record = self.confirm_top3()
+        legacy = {key: value for key, value in record.items()
+                  if key not in ("confirmation_id", "confirmation_kind")}
+        legacy["record_version"] = 1
+        legacy["confirmation_id"] = api._confirmation_digest(legacy)
+        with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source):
+            response = api.app.test_client().post("/api/confirmed/settle", json={
+                "source": "live", "forecasts": [legacy],
+            })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(response.get_json()["records"][0]["status"], "pending")
 
     def test_live_raw_feed_still_produces_frequency_matrices(self):
         with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source):

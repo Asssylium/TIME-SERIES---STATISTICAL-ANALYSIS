@@ -48,6 +48,7 @@ PRIZE_POISSON_N_ESTIMATORS = 100
 FACTORED_EB_CONFIG = FactoredEBConfig(grouping="pooled", window_calendar_days=365, alpha=5000.0)
 FACTORED_MODELS = ("plain_frequency_90d", "factored_eb")
 CONFIRMED_MODEL = "poisson_prize_90d"
+CONFIRMABLE_MODELS = (CONFIRMED_MODEL, *FACTORED_MODELS)
 CONFIRMED_TOP_K = 3
 MAX_CONFIRMED_FORECASTS = 366
 
@@ -160,10 +161,12 @@ def _confirmed_numbers(value: Any) -> list[str]:
 def _validated_confirmation(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("Each confirmed forecast must be an object.")
-    if value.get("record_version") != 1:
+    version = value.get("record_version")
+    if version not in (1, 2):
         raise ValueError("Unsupported confirmed forecast record version.")
-    if value.get("source") != "live" or value.get("model_id") != CONFIRMED_MODEL:
-        raise ValueError("Only live Poisson Prize 90d confirmations are supported.")
+    model_id = value.get("model_id")
+    if value.get("source") != "live" or model_id not in CONFIRMABLE_MODELS or (version == 1 and model_id != CONFIRMED_MODEL):
+        raise ValueError("Unsupported confirmed forecast model or source.")
     if value.get("top_k") != CONFIRMED_TOP_K:
         raise ValueError("Confirmed forecast research is fixed to Top-3.")
     target = _parse_iso_date(value.get("target_date"), "target_date")
@@ -175,15 +178,20 @@ def _validated_confirmation(value: Any) -> dict[str, Any]:
     if not isinstance(confirmed_at, str) or not confirmed_at or len(confirmed_at) > 64:
         raise ValueError("confirmed_at_utc is invalid.")
     record = {
-        "record_version": 1,
+        "record_version": version,
         "source": "live",
-        "model_id": CONFIRMED_MODEL,
+        "model_id": model_id,
         "target_date": target.strftime("%Y-%m-%d"),
         "data_through_date": cutoff.strftime("%Y-%m-%d"),
         "top_k": CONFIRMED_TOP_K,
         "numbers": numbers,
         "confirmed_at_utc": confirmed_at,
     }
+    if version == 2:
+        kind = value.get("confirmation_kind")
+        if kind not in ("prospective", "retrospective"):
+            raise ValueError("confirmation_kind is invalid.")
+        record["confirmation_kind"] = kind
     expected = _confirmation_digest(record)
     if value.get("confirmation_id") != expected:
         raise ValueError("Confirmed forecast integrity check failed.")
@@ -196,10 +204,7 @@ def _confirmed_analytics_payload(
     """Settle only explicit browser confirmations and build chart-compatible rows."""
     latest = frequency.index[-1]
     status_rows: list[dict[str, Any]] = []
-    settled_records: list[dict[str, Any]] = []
-    predictions: list[list[str]] = []
-    targets: list[pd.Timestamp] = []
-    actual_rows: list[np.ndarray] = []
+    by_model: dict[str, list[tuple[dict[str, Any], np.ndarray]]] = {}
 
     for record in sorted(records, key=lambda item: item["target_date"]):
         target = pd.Timestamp(record["target_date"])
@@ -224,50 +229,42 @@ def _confirmed_analytics_payload(
                 "receipts": receipts,
                 "profit": receipts - CONFIRMED_TOP_K * 27_000,
             })
-            settled_records.append(record)
-            predictions.append(record["numbers"])
-            targets.append(target)
-            actual_rows.append(actual)
+            by_model.setdefault(record["model_id"], []).append((row, actual))
         status_rows.append(row)
 
-    if settled_records:
-        target_index = pd.DatetimeIndex(targets)
-        truth = [
-            np.repeat(np.arange(100), actual).tolist()
-            for actual in actual_rows
-        ]
+    evaluations = {}
+    payouts = {}
+    for model_id, items in by_model.items():
+        target_index = pd.DatetimeIndex([row["target_date"] for row, _ in items])
+        predictions = [row["numbers"] for row, _ in items]
+        actual_rows = [actual for _, actual in items]
+        truth = [np.repeat(np.arange(100), actual).tolist() for actual in actual_rows]
         evaluation = evaluate_test_set(
             truth, predictions, k=CONFIRMED_TOP_K, dates=target_index,
         )
-        selected = np.zeros((len(settled_records), 100), dtype=bool)
+        selected = np.zeros((len(items), 100), dtype=bool)
         for row_index, numbers in enumerate(predictions):
             selected[row_index, [int(number) for number in numbers]] = True
         payout = evaluate_payouts(
             np.stack(actual_rows), selected, payout_mode="per_occurrence",
             stake=27_000, gross_payout=99_000,
         )
-        analytics = build_analytics_payload(
-            {CONFIRMED_MODEL: evaluation}, {CONFIRMED_MODEL: payout},
-        )
-        series_by_date = {
-            item["date"]: item for item in analytics["models"][0]["series"]
-        }
-        for row in status_rows:
-            series = series_by_date.get(row["target_date"])
-            if series is not None:
-                series.update({
-                    "confirmed_at_utc": row["confirmed_at_utc"],
-                    "numbers": row["numbers"],
-                    "matching_numbers": row["matching_numbers"],
-                    "confirmation_id": row["confirmation_id"],
-                })
-    else:
-        analytics = build_analytics_payload({}, {})
+        evaluations[model_id] = evaluation
+        payouts[model_id] = payout
+    analytics = build_analytics_payload(evaluations, payouts)
+    for model in analytics["models"]:
+        model_id = model["model_id"]
+        rows_by_date = {row["target_date"]: row for row, _ in by_model[model_id]}
+        for series in model["series"]:
+            row = rows_by_date[series["date"]]
+            series.update({key: row[key] for key in ("confirmed_at_utc", "numbers", "matching_numbers", "confirmation_id")})
+            series["confirmation_kind"] = row.get("confirmation_kind", "prospective")
 
     analytics.update({
         "basis": "user_confirmed_top3_forecasts",
         "confirmed_count": len(records),
-        "settled_count": len(settled_records),
+        "settled_count": sum(len(items) for items in by_model.values()),
+        "retrospective_count": sum(row.get("confirmation_kind") == "retrospective" for row in status_rows),
         "pending_count": sum(row["status"] == "pending" for row in status_rows),
         "unavailable_count": sum(
             row["status"] == "outcome_unavailable" for row in status_rows
@@ -567,11 +564,12 @@ def refresh_source() -> Any:
 
 @app.post("/api/confirmed/confirm")
 def confirm_forecast() -> Any:
-    """Timestamp one prospective Poisson Prize Top-3 forecast for browser storage."""
+    """Timestamp a Top-3 choice, labeling confirmations made after the draw."""
     body = request.get_json(silent=True) or {}
     try:
-        if body.get("source", "live") != "live" or body.get("model_id") != CONFIRMED_MODEL:
-            raise ValueError("Only live Poisson Prize 90d confirmations are supported.")
+        model_id = body.get("model_id")
+        if body.get("source", "live") != "live" or model_id not in CONFIRMABLE_MODELS:
+            raise ValueError("Unsupported confirmed forecast model or source.")
         if body.get("top_k") != CONFIRMED_TOP_K:
             raise ValueError("Confirmed forecast research is fixed to Top-3.")
         target = _parse_iso_date(body.get("target_date"), "target_date")
@@ -581,20 +579,21 @@ def confirm_forecast() -> Any:
         revision = datetime.now(timezone.utc).isoformat()
         frequency, _ = _load_matrices("live", revision)
         latest = frequency.index[-1]
-        if cutoff != latest or target != latest + pd.Timedelta(days=1):
-            raise ValueError(
-                f"Confirmation is allowed only for the next unresolved draw "
-                f"{latest + pd.Timedelta(days=1):%Y-%m-%d}."
-            )
+        if target > latest + pd.Timedelta(days=1) or cutoff not in frequency.index or target != cutoff + pd.Timedelta(days=1):
+            raise ValueError("Confirmation requires an observed preceding draw and an eligible target date.")
+        if target <= latest and target not in frequency.index:
+            raise ValueError("The target draw is missing from the live source.")
+        kind = "retrospective" if target <= latest else "prospective"
         record = {
-            "record_version": 1,
+            "record_version": 2,
             "source": "live",
-            "model_id": CONFIRMED_MODEL,
+            "model_id": model_id,
             "target_date": target.strftime("%Y-%m-%d"),
             "data_through_date": cutoff.strftime("%Y-%m-%d"),
             "top_k": CONFIRMED_TOP_K,
             "numbers": numbers,
             "confirmed_at_utc": datetime.now(timezone.utc).isoformat(),
+            "confirmation_kind": kind,
         }
         return jsonify({
             "record": {**record, "confirmation_id": _confirmation_digest(record)},
@@ -622,9 +621,9 @@ def settle_confirmed_forecasts() -> Any:
                 f"At most {MAX_CONFIRMED_FORECASTS} confirmed forecasts may be settled at once."
             )
         records = [_validated_confirmation(value) for value in values]
-        dates = [record["target_date"] for record in records]
-        if len(set(dates)) != len(dates):
-            raise ValueError("Only one confirmed forecast is allowed per target date.")
+        keys = [(record["model_id"], record["target_date"]) for record in records]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Only one confirmed forecast is allowed per model and target date.")
         revision = datetime.now(timezone.utc).isoformat()
         frequency, _ = _load_matrices("live", revision)
         return jsonify(_json_safe(_confirmed_analytics_payload(records, frequency)))

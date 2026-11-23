@@ -97,8 +97,8 @@ function storeConfirmedForecasts(records) {
   localStorage.setItem(CONFIRMED_STORAGE_KEY, JSON.stringify(records));
 }
 
-function confirmedForDate(targetDate) {
-  return loadConfirmedForecasts().find((record) => record.target_date === targetDate);
+function confirmedForDate(targetDate, modelId) {
+  return loadConfirmedForecasts().find((record) => record.target_date === targetDate && record.model_id === modelId);
 }
 
 function updateSource(item) {
@@ -244,30 +244,27 @@ async function postJson(url, body) {
 
 function confirmationEligibility(payload) {
   if (Array.isArray(payload.results)) return 'Date ranges cannot be confirmed.';
-  if (payload.model !== 'poisson_prize_90d') return 'Confirmation is available only for Poisson Prize 90d.';
+  if (!['poisson_prize_90d', 'plain_frequency_90d', 'factored_eb'].includes(payload.model)) return 'Confirmation is available for the three prize-based models.';
   if (Number(payload.top_k) !== 3) return 'Confirmed research is fixed to Top-3.';
-  const predictions = payload.forecasts?.poisson_prize_90d || [];
+  const predictions = payload.forecasts?.[payload.model] || [];
   if (predictions.length !== 3) return 'The forecast must contain exactly three distinct numbers.';
   if (!payload.target_date || !payload.data_through_date
       || payload.target_date !== addDays(payload.data_through_date, 1)) {
     return 'Only a next-day forecast using the immediately preceding draw can be confirmed.';
   }
-  if (sourceData[0]?.last_date && payload.target_date <= sourceData[0].last_date) {
-    return 'This draw is already available, so the forecast cannot be confirmed retrospectively.';
-  }
   return null;
 }
 
 async function confirmLatestForecast(payload) {
-  const predictions = payload.forecasts.poisson_prize_90d;
+  const predictions = payload.forecasts[payload.model];
   const response = await postJson('/api/confirmed/confirm', {
-    source: 'live', model_id: 'poisson_prize_90d', top_k: 3,
+    source: 'live', model_id: payload.model, top_k: 3,
     target_date: payload.target_date, data_through_date: payload.data_through_date,
     numbers: predictions.map((entry) => entry.number),
   });
   const records = loadConfirmedForecasts();
-  if (records.some((record) => record.target_date === response.record.target_date)) {
-    throw new Error('A forecast for this target date is already confirmed.');
+  if (records.some((record) => record.target_date === response.record.target_date && record.model_id === response.record.model_id)) {
+    throw new Error('This model already has a confirmation for this target date.');
   }
   records.push(response.record);
   records.sort((left, right) => left.target_date.localeCompare(right.target_date));
@@ -278,10 +275,10 @@ async function confirmLatestForecast(payload) {
 function renderForecastConfirmation(payload) {
   const container = $('forecastConfirmation');
   const reason = confirmationEligibility(payload);
-  const existing = payload.target_date ? confirmedForDate(payload.target_date) : null;
+  const existing = payload.target_date ? confirmedForDate(payload.target_date, payload.model) : null;
   if (reason && !existing) {
     container.hidden = false;
-    container.innerHTML = `<article class="panel confirmation-card"><div class="panel-head"><div><h2>Confirm this forecast</h2><p>Only prospective Poisson Prize 90d Top-3 forecasts can enter the confirmed chart.</p></div><span class="eyebrow">Not eligible</span></div><div class="notice">${esc(reason)}</div></article>`;
+    container.innerHTML = `<article class="panel confirmation-card"><div class="panel-head"><div><h2>Confirm this forecast</h2><p>Single-date Top-3 forecasts can enter the confirmation ledger.</p></div><span class="eyebrow">Not eligible</span></div><div class="notice">${esc(reason)}</div></article>`;
     return;
   }
   if (!payload.target_date) {
@@ -290,10 +287,15 @@ function renderForecastConfirmation(payload) {
     return;
   }
   const record = existing || {
-    numbers: (payload.forecasts?.poisson_prize_90d || []).map((entry) => entry.number),
+    numbers: (payload.forecasts?.[payload.model] || []).map((entry) => entry.number),
   };
+  const retrospective = existing ? existing.confirmation_kind === 'retrospective' : Boolean(sourceData[0]?.last_date && payload.target_date <= sourceData[0].last_date);
+  const settled = existing && latestConfirmedPayload?.records?.find((row) => row.confirmation_id === existing.confirmation_id && row.status === 'settled');
+  const outcome = settled
+    ? `Actual matches: ${settled.matching_numbers.length ? settled.matching_numbers.map((item) => `${item.number}x${item.count}`).join(', ') : 'none'}. ${settled.hits} hit numbers, ${settled.paid_occurrences} paid occurrences, ${formatMoney(settled.receipts)} receipts, ${formatMoney(settled.profit)} profit (${(settled.profit / settled.stake * 100).toFixed(1)}% ROI).`
+    : 'Open the confirmation ledger to see the comparison with the actual draw.';
   container.hidden = false;
-  container.innerHTML = `<article class="panel confirmation-card"><div class="panel-head"><div><h2>Confirm this Top-3 forecast</h2><p>Only confirmed dates count toward the chart's hit rate, stake, profit, and ROI.</p></div><span class="eyebrow">${existing ? 'Locked' : 'Prospective'}</span></div><div class="confirmation-numbers">${record.numbers.map((number) => `<span class="number">${esc(number)}</span>`).join('')}</div><label class="confirmation-check"><input id="confirmForecast" type="checkbox" ${existing ? 'checked disabled' : ''}><span><strong>${existing ? 'Forecast confirmed' : 'I confirm these three numbers for this draw'}</strong><span>${existing ? `Confirmed ${esc(existing.confirmed_at_utc)}. It cannot be replaced in the app.` : 'Checking this box records the forecast before the result and locks the numbers in this browser.'}</span></span></label><div class="confirmation-status" id="confirmationStatus">${existing ? 'Waiting for settlement or already included on the chart page.' : 'Not confirmed; this date currently has no stake or performance impact.'}</div></article>`;
+  container.innerHTML = `<article class="panel confirmation-card"><div class="panel-head"><div><h2>Confirm this Top-3 forecast</h2><p>${retrospective ? 'This past-date entry is labeled retrospective in the ledger and compared with the actual draw.' : 'This unresolved-date entry will be scored when the draw becomes available.'}</p></div><span class="eyebrow">${existing ? 'Locked' : retrospective ? 'Retrospective' : 'Prospective'}</span></div><div class="confirmation-numbers">${record.numbers.map((number) => `<span class="number">${esc(number)}</span>`).join('')}</div><label class="confirmation-check"><input id="confirmForecast" type="checkbox" ${existing ? 'checked disabled' : ''}><span><strong>${existing ? 'Forecast confirmed' : retrospective ? 'I used these numbers for this past draw' : 'I confirm these three numbers for this draw'}</strong><span>${existing ? `Recorded ${esc(existing.confirmed_at_utc)}. It cannot be replaced in the app.` : retrospective ? 'This is a late attestation; it is not evidence of a pre-draw commitment.' : 'Checking this box records the forecast before the result and locks the numbers in this browser.'}</span></span></label><div class="confirmation-status" id="confirmationStatus">${existing ? esc(outcome) : 'Not confirmed; this date currently has no stake or performance impact.'}</div></article>`;
   if (existing) return;
   $('confirmForecast').addEventListener('change', async (event) => {
     if (!event.target.checked) return;
@@ -303,13 +305,19 @@ function renderForecastConfirmation(payload) {
     status.textContent = 'Checking the live source and recording confirmation...';
     try {
       await confirmLatestForecast(payload);
-      renderForecastConfirmation(payload);
-      if (currentAnalyticsMode() === 'confirmed') await refreshConfirmedAnalytics({ quiet: true });
     } catch (error) {
       event.target.checked = false;
       event.target.disabled = false;
       status.textContent = error.message;
       status.classList.add('error');
+      return;
+    }
+    try {
+      await refreshConfirmedAnalytics({ quiet: true });
+      renderForecastConfirmation(payload);
+    } catch (error) {
+      renderForecastConfirmation(payload);
+      $('confirmationStatus').textContent = `Saved in this browser. Settlement could not be refreshed: ${error.message}`;
     }
   });
 }
@@ -682,7 +690,7 @@ function setAnalyticsModeLabels(mode) {
   $('analyticsPageKicker').textContent = confirmed ? 'CONFIRMED PERFORMANCE' : 'ASSUMPTION BACKTEST';
   $('analyticsPageTitle').textContent = confirmed ? 'Confirmed forecast charts' : 'Assumption charts';
   $('analyticsPageLede').textContent = confirmed
-    ? 'Charts include only Top-3 forecasts you explicitly confirmed before their draw became available.'
+    ? 'Charts score saved Top-3 confirmations. Past-date entries are labeled retrospective in the ledger.'
     : 'Charts assume a Top-3 forecast was used on every settled draw date in the selected historical period.';
   $('analyticsPanelTitle').textContent = confirmed ? 'Confirmed forecast journal' : 'Assumption configuration';
   $('analyticsPanelDescription').textContent = confirmed
@@ -695,7 +703,7 @@ function setAnalyticsModeLabels(mode) {
     : 'Totals assume every settled draw date in the selected period was played.';
   $('analyticsDailyTitle').textContent = confirmed ? 'Confirmation ledger' : 'Daily assumption data';
   $('analyticsDailyDescription').textContent = confirmed
-    ? 'Pending dates have no stake or performance impact until the real draw is available.'
+    ? 'Prospective and retrospective entries are labeled separately. Pending dates have no performance impact.'
     : 'Filter a model to inspect the daily walk-forward inputs behind the assumption chart.';
 }
 
@@ -824,15 +832,15 @@ async function syncAnalyticsMode({ refresh = false } = {}) {
 
 function renderConfirmedDailyTable(records) {
   if (!records.length) {
-    $('analyticsDailyTable').innerHTML = '<div class="empty"><strong>No confirmed forecasts yet</strong><p>Run today’s Poisson Prize 90d Top-3 forecast and confirm it on the results page.</p></div>';
+    $('analyticsDailyTable').innerHTML = '<div class="empty"><strong>No confirmed forecasts yet</strong><p>Run a single-date Top-3 forecast and confirm it on the results page.</p></div>';
     return;
   }
-  $('analyticsDailyTable').innerHTML = `<table><thead><tr><th>Date</th><th>Status</th><th>Confirmed Top-3</th><th>Actual matches</th><th>Hits</th><th>Occurrences</th><th>Stake</th><th>Profit</th><th>Daily ROI</th></tr></thead><tbody>${records.map((row) => {
+  $('analyticsDailyTable').innerHTML = `<table><thead><tr><th>Target date</th><th>Model</th><th>Confirmed at (UTC)</th><th>Entry type</th><th>Status</th><th>Confirmed Top-3</th><th>Actual matches</th><th>Hits</th><th>Paid occurrences</th><th>Stake</th><th>Receipts</th><th>Profit</th><th>Daily ROI</th></tr></thead><tbody>${records.map((row) => {
     const settled = row.status === 'settled';
     const matches = settled && row.matching_numbers.length
       ? row.matching_numbers.map((item) => `${item.number}x${item.count}`).join(' · ') : '—';
     const roi = settled && row.stake ? `${(Number(row.profit) / Number(row.stake) * 100).toFixed(1)}%` : '—';
-    return `<tr><td><strong>${esc(row.target_date)}</strong></td><td>${esc(row.status)}</td><td>${row.numbers.map((number) => esc(number)).join(' · ')}</td><td>${esc(matches)}</td><td>${settled ? row.hits : '—'}</td><td>${settled ? row.paid_occurrences : '—'}</td><td>${settled ? formatMoney(row.stake) : '—'}</td><td class="${settled ? (row.profit >= 0 ? 'profit-positive' : 'profit-negative') : ''}">${settled ? formatMoney(row.profit) : '—'}</td><td>${roi}</td></tr>`;
+    return `<tr><td><strong>${esc(row.target_date)}</strong></td><td>${esc(labels[row.model_id] || row.model_id)}</td><td>${esc(row.confirmed_at_utc)}</td><td>${esc(row.confirmation_kind || 'prospective')}</td><td>${esc(row.status)}</td><td>${row.numbers.map((number) => esc(number)).join(' · ')}</td><td>${esc(matches)}</td><td>${settled ? row.hits : '—'}</td><td>${settled ? row.paid_occurrences : '—'}</td><td>${settled ? formatMoney(row.stake) : '—'}</td><td>${settled ? formatMoney(row.receipts) : '—'}</td><td class="${settled ? (row.profit >= 0 ? 'profit-positive' : 'profit-negative') : ''}">${settled ? formatMoney(row.profit) : '—'}</td><td>${roi}</td></tr>`;
   }).join('')}</tbody></table>`;
 }
 
@@ -842,14 +850,14 @@ function renderConfirmedAnalytics(payload) {
   renderAnalytics(payload.analytics);
   const analytics = payload.analytics;
   const modelCards = $('analyticsSummary').innerHTML;
-  $('analyticsSummary').innerHTML = `<article class="analytics-summary-card"><div class="label">Confirmed dates</div><div class="value">${analytics.confirmed_count}</div><div class="muted">Explicitly checked Top-3 forecasts</div></article><article class="analytics-summary-card"><div class="label">Settled</div><div class="value">${analytics.settled_count}</div><div class="muted">Included in hit rate and ROI</div></article><article class="analytics-summary-card"><div class="label">Pending</div><div class="value">${analytics.pending_count}</div><div class="muted">No stake or result yet</div></article>${modelCards}`;
+  $('analyticsSummary').innerHTML = `<article class="analytics-summary-card"><div class="label">Confirmed entries</div><div class="value">${analytics.confirmed_count}</div><div class="muted">${analytics.retrospective_count || 0} retrospective</div></article><article class="analytics-summary-card"><div class="label">Settled</div><div class="value">${analytics.settled_count}</div><div class="muted">Included in hit rate and ROI</div></article><article class="analytics-summary-card"><div class="label">Pending</div><div class="value">${analytics.pending_count}</div><div class="muted">No stake or result yet</div></article>${modelCards}`;
   if (!(analytics.models || []).length) {
     $('analyticsTable').innerHTML = '<div class="empty"><strong>No settled confirmed dates</strong><p>Pending confirmations will be scored after the live source contains their draw.</p></div>';
   }
   $('analyticsPeriodLabel').textContent = analytics.period?.start_date
     ? `${analytics.period.start_date} to ${analytics.period.end_date}` : 'No settled dates';
   const filter = $('analyticsModelFilter');
-  filter.innerHTML = '<option>Poisson Prize 90d · Top-3</option>';
+  filter.innerHTML = '<option>All confirmed entries</option>';
   filter.disabled = true;
   renderConfirmedDailyTable(payload.records || []);
   $('downloadAnalytics').hidden = !(payload.records || []).length;
@@ -865,7 +873,7 @@ async function refreshConfirmedAnalytics({ quiet = false } = {}) {
     latestConfirmedPayload = null;
     if (active) {
       renderEmptyConfirmedAnalytics();
-      status.textContent = 'Run and confirm a prospective Top-3 forecast to begin the journal.';
+      status.textContent = 'Run and confirm a single-date Top-3 forecast to begin the ledger.';
     }
     return null;
   }
@@ -906,7 +914,7 @@ function downloadAnalyticsCsv() {
   let filename;
   if (currentAnalyticsMode() === 'confirmed') {
     if (!latestConfirmedPayload) return;
-    const headers = ['confirmation_id', 'confirmed_at_utc', 'target_date', 'status', 'numbers', 'matching_numbers', 'hits', 'paid_occurrences', 'stake', 'receipts', 'profit', 'roi'];
+    const headers = ['confirmation_id', 'confirmed_at_utc', 'confirmation_kind', 'model_id', 'target_date', 'data_through_date', 'status', 'numbers', 'matching_numbers', 'hits', 'paid_occurrences', 'stake', 'receipts', 'profit', 'roi'];
     rows = [headers, ...latestConfirmedPayload.records.map((record) => headers.map((header) => {
       if (header === 'numbers') return record.numbers.join(' ');
       if (header === 'matching_numbers') return (record.matching_numbers || []).map((item) => `${item.number}x${item.count}`).join(' ');
