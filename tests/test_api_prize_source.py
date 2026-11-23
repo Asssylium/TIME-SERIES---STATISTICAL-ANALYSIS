@@ -8,7 +8,8 @@ import pandas as pd
 
 from api import index as api
 from src.data_loader import XSMBDataLoader
-from src.prize_features import PRIZE_WIDTHS, RAW_PRIZE_URL
+from src.factored_eb_model import FactoredEBConfig, FactoredEBPredictor, extract_slot_digits_and_counts
+from src.prize_features import PRIZE_WIDTHS, RAW_PRIZE_URL, normalize_prizes
 
 
 class ApiPrizeSourceTests(unittest.TestCase):
@@ -42,6 +43,57 @@ class ApiPrizeSourceTests(unittest.TestCase):
         self.assertEqual(len(result["forecasts"]["poisson_prize_90d"]), 3)
         self.assertEqual(result["analytics"]["schema_version"], "1.0")
         self.assertEqual(result["analytics"]["models"], [])
+
+    def test_new_models_use_frozen_scores_and_causal_history(self):
+        prizes = normalize_prizes(self.raw)
+        dates, tens, units, counts, tiers = extract_slot_digits_and_counts(prizes.reset_index())
+        target = pd.Timestamp("2026-04-16")
+        with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source):
+            client = api.app.test_client()
+            for model in ("plain_frequency_90d", "factored_eb"):
+                with self.subTest(model=model):
+                    response = client.post("/api/forecast", json={"source": "live", "model": model, "top_k": 3})
+                    self.assertEqual(response.status_code, 200, response.get_json())
+                    result = response.get_json()
+                    self.assertEqual(result["data_through_date"], "2026-04-15")
+                    scores = np.asarray(result["all_100_scores"])
+                    self.assertEqual(scores.shape, (100,))
+                    self.assertAlmostEqual(scores.sum(), 27.0)
+                    if model == "factored_eb":
+                        eb_forecast = FactoredEBPredictor(FactoredEBConfig(
+                            grouping="pooled", window_calendar_days=365, alpha=5000.0,
+                        )).predict_for_origin(dates, tens, units, tiers, target)
+                        expected = eb_forecast.expected_counts
+                        self.assertEqual(result["gated_picks"], [f"{n:02d}" for n in eb_forecast.gated_indices])
+                        self.assertAlmostEqual(result["uniformity_pvalue"], eb_forecast.uniformity_pvalue)
+                    else:
+                        history = counts[(dates >= target - pd.Timedelta(days=90)) & (dates < target)].sum(axis=0)
+                        expected = history * (27.0 / history.sum())
+                    np.testing.assert_allclose(scores, expected)
+                    self.assertEqual(len(result["forecasts"][model]), 3)
+                    self.assertEqual(result["analytics"]["models"], [])
+
+    def test_new_models_query_historical_range_and_skip_missing_draws(self):
+        missing_raw = self.raw.loc[self.raw.date != "2026-04-11"].reset_index(drop=True)
+
+        def load_missing_source(loader):
+            return missing_raw.copy()
+
+        with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=load_missing_source):
+            client = api.app.test_client()
+            for model in ("plain_frequency_90d", "factored_eb"):
+                with self.subTest(model=model):
+                    body = {"source": "live", "model": model, "top_k": 3,
+                            "target_date": "2026-04-10", "target_end_date": "2026-04-13"}
+                    response = client.post("/api/forecast", json=body)
+                    self.assertEqual(response.status_code, 200, response.get_json())
+                    result = response.get_json()
+                    self.assertEqual([item["target_date"] for item in result["results"]], ["2026-04-10", "2026-04-13"])
+                    self.assertEqual(result["excluded_dates"], ["2026-04-11", "2026-04-12"])
+                    self.assertEqual(result["analytics"]["models"][0]["model_id"], model)
+                    self.assertEqual(len(result["analytics"]["models"][0]["series"]), 2)
+                    bad = client.post("/api/forecast", json={**body, "target_date": "2026-04-12", "target_end_date": None})
+                    self.assertEqual(bad.status_code, 400)
 
     def test_sources_expose_only_the_live_github_feed(self):
         with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source):

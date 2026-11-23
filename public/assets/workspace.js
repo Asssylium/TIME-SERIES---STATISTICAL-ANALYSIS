@@ -6,6 +6,7 @@ const labels = {
   baseline: 'Frequency baseline', lightgbm: 'Boosted trees',
   regularized: 'Regularized presence', poisson: 'Poisson count',
   poisson_prize_90d: 'Poisson Prize 90d', ensemble: 'Ensemble',
+  plain_frequency_90d: 'Plain Frequency 90d', factored_eb: 'Factored EB',
 };
 const descriptions = {
   baseline: 'Ranks numbers by trailing frequency.',
@@ -13,6 +14,8 @@ const descriptions = {
   regularized: 'A regularized presence model for comparison.',
   poisson: 'Repeat-inclusive expected occurrence count.',
   poisson_prize_90d: 'Prize-level LightGBM Poisson model trained on a rolling 90-day window.',
+  plain_frequency_90d: 'Trailing 90-calendar-day ending counts, scaled to 27 expected occurrences.',
+  factored_eb: 'Frozen pooled digit model: 365 calendar days and alpha 5000.',
   ensemble: 'A blended view across available model scores.',
 };
 const chartColors = ['#315BE8', '#16A36A', '#E28A16', '#8B5CF6', '#D64A67'];
@@ -196,17 +199,24 @@ async function refreshGithubSource() {
   }
 }
 
-function isPrizeModel(id = 'model') { return $(id).value === 'poisson_prize_90d'; }
+function isRangeModel(id = 'model') {
+  return ['poisson_prize_90d', 'plain_frequency_90d', 'factored_eb'].includes($(id).value);
+}
 function syncRangeControls() {
-  const mainPrize = isPrizeModel('model');
-  const setupPrize = isPrizeModel('setupModel');
+  const mainPrize = isRangeModel('model');
+  const setupPrize = isRangeModel('setupModel');
   $('targetEnd').disabled = !mainPrize;
   $('setupTargetEnd').disabled = !setupPrize;
   if (!mainPrize) $('targetEnd').value = '';
   if (!setupPrize) $('setupTargetEnd').value = '';
+  for (const [modelId, daysId] of [['model', 'days'], ['setupModel', 'setupDays']]) {
+    const fixed = { poisson_prize_90d: '90', plain_frequency_90d: '90', factored_eb: '365' }[$(modelId).value];
+    if (fixed) $(daysId).value = fixed;
+    $(daysId).disabled = Boolean(fixed);
+  }
 }
 function getBody() {
-  const prize = isPrizeModel();
+  const prize = isRangeModel();
   return {
     source: 'live', model: $('model').value, top_k: Number($('topk').value),
     test_days: Number($('days').value), target_date: $('target').value || null,
@@ -372,7 +382,7 @@ function mergeAnalytics(envelopes, selectedIds = null) {
   };
 }
 
-async function fetchPrizeRange(body, progress) {
+async function fetchModelRange(body, progress) {
   const end = new Date(`${body.target_end_date}T00:00:00Z`);
   let cursor = new Date(`${body.target_date}T00:00:00Z`);
   const batches = [];
@@ -400,8 +410,9 @@ async function fetchPrizeRange(body, progress) {
   };
 }
 async function fetchForecastPayload(body, progress) {
-  return body.model === 'poisson_prize_90d' && body.target_date && body.target_end_date
-    ? fetchPrizeRange(body, progress) : postForecast(body);
+  return ['poisson_prize_90d', 'plain_frequency_90d', 'factored_eb'].includes(body.model)
+    && body.target_date && body.target_end_date
+    ? fetchModelRange(body, progress) : postForecast(body);
 }
 
 async function runForecast(body, statusId = 'status') {
@@ -440,13 +451,14 @@ function renderResults(payload) {
   const isRange = Array.isArray(payload.results);
   const items = isRange ? payload.results : [payload];
   if (isRange) {
+    const showGate = payload.model === 'factored_eb';
     const rows = items.map((item) => {
-      const predictions = item.forecasts?.poisson_prize_90d || [];
-      return `<tr><td><strong>${esc(item.target_date)}</strong></td><td>${predictions.map((entry) => `<span class="number">${esc(entry.number)}</span>`).join(' ')}</td><td>${predictions.map((entry) => Number(entry.score).toFixed(3)).join(' · ')}</td><td>${esc(item.data_through_date || '--')} (${esc(item.forecast_horizon_days || 1)}d)</td><td>${esc(item.training_start_date)} to ${esc(item.training_end_date)}</td></tr>`;
+      const predictions = item.forecasts?.[payload.model] || [];
+      return `<tr><td><strong>${esc(item.target_date)}</strong></td><td>${predictions.map((entry) => `<span class="number">${esc(entry.number)}</span>`).join(' ')}</td><td>${predictions.map((entry) => Number(entry.score).toFixed(3)).join(' · ')}</td>${showGate ? `<td>${item.gated_picks?.length ? item.gated_picks.map(esc).join(', ') : 'Abstain'} (p=${Number(item.uniformity_pvalue).toFixed(4)})</td>` : ''}<td>${esc(item.data_through_date || '--')} (${esc(item.forecast_horizon_days || 1)}d)</td><td>${esc(item.training_start_date)} to ${esc(item.training_end_date)}</td></tr>`;
     }).join('');
-    $('resultCards').innerHTML = `<article class="panel"><div class="panel-head"><div><h2>Daily walk-forward forecasts</h2><p>Each date is refitted independently using only its preceding 90-day label window.</p></div><span class="eyebrow">${items.length} dates</span></div><div class="table-wrap"><table><thead><tr><th>Target date</th><th>Ranked numbers</th><th>Scores</th><th>Data through</th><th>Training labels</th></tr></thead><tbody>${rows}</tbody></table></div></article>`;
+    $('resultCards').innerHTML = `<article class="panel"><div class="panel-head"><div><h2>Daily causal forecasts</h2><p>Each date uses only its preceding observed draws. ${Number(payload.excluded_dates?.length || 0)} ineligible dates omitted.</p></div><span class="eyebrow">${items.length} dates</span></div><div class="table-wrap"><table><thead><tr><th>Target date</th><th>Ranked numbers</th><th>Scores</th>${showGate ? '<th>EB gated policy</th>' : ''}<th>Data through</th><th>History window</th></tr></thead><tbody>${rows}</tbody></table></div></article>`;
   } else {
-    const cards = Object.entries(payload.forecasts || {}).map(([model, predictions], index) => `<article class="result-card ${index === 0 ? 'featured' : ''}"><h3>${esc(labels[model] || model)}</h3><p>${esc(descriptions[model] || 'Primary forecast model.')}</p><div class="number-list">${predictions.map((entry) => `<span class="number">${esc(entry.number)}</span>`).join('')}</div><div class="score-row"><span>Rank scores</span><strong>${predictions.map((entry) => Number(entry.score).toFixed(3)).join(' · ')}</strong></div>${payload.evaluations?.[model]?.n_days ? `<div class="score-row" style="margin-top:10px"><span>Hit rate / ROI</span><strong>${(Number(payload.evaluations[model].hit_rate_at_k || 0) * 100).toFixed(1)}% / ${(Number(payload.payouts?.[model]?.roi || 0) * 100).toFixed(1)}%</strong></div>` : ''}</article>`).join('');
+    const cards = Object.entries(payload.forecasts || {}).map(([model, predictions], index) => `<article class="result-card ${index === 0 ? 'featured' : ''}"><h3>${esc(labels[model] || model)}</h3><p>${esc(descriptions[model] || 'Primary forecast model.')}</p><div class="number-list">${predictions.map((entry) => `<span class="number">${esc(entry.number)}</span>`).join('')}</div><div class="score-row"><span>Rank scores</span><strong>${predictions.map((entry) => Number(entry.score).toFixed(3)).join(' · ')}</strong></div>${model === 'factored_eb' ? `<div class="score-row"><span>Gated policy (p=${Number(payload.uniformity_pvalue).toFixed(4)})</span><strong>${payload.gated_picks?.length ? payload.gated_picks.map(esc).join(', ') : 'Abstain'}</strong></div>` : ''}${payload.evaluations?.[model]?.n_days ? `<div class="score-row" style="margin-top:10px"><span>Hit rate / ROI</span><strong>${(Number(payload.evaluations[model].hit_rate_at_k || 0) * 100).toFixed(1)}% / ${(Number(payload.payouts?.[model]?.roi || 0) * 100).toFixed(1)}%</strong></div>` : ''}</article>`).join('');
     $('resultCards').innerHTML = `<div class="result-grid">${cards || '<div class="empty"><strong>No forecast rows returned</strong></div>'}</div>`;
   }
   const targetText = isRange ? `${payload.target_start_date} to ${payload.target_end_date}` : (payload.target_date || '--');
@@ -737,8 +749,8 @@ async function runAssumptionAnalytics() {
       const model = selectedModels[index];
       status.textContent = `Running ${labels[model] || model} (${index + 1} of ${selectedModels.length})...`;
       let payload;
-      if (model === 'poisson_prize_90d') {
-        payload = await fetchPrizeRange({
+      if (['poisson_prize_90d', 'plain_frequency_90d', 'factored_eb'].includes(model)) {
+        payload = await fetchModelRange({
           source: 'live', model, top_k: 3, test_days: 90,
           target_date: start, target_end_date: end, source_revision: sourceRevision,
         }, (batch, total) => {
@@ -936,10 +948,6 @@ document.querySelectorAll('[data-go]').forEach((button) => button.addEventListen
 $('target').addEventListener('input', () => { $('targetEnd').min = $('target').value; });
 $('setupTarget').addEventListener('input', () => { $('setupTargetEnd').min = $('setupTarget').value; });
 ['model', 'setupModel'].forEach((id) => $(id).addEventListener('change', (event) => {
-  if (event.target.value === 'poisson_prize_90d') {
-    if (id === 'model') $('days').value = '90';
-    if (id === 'setupModel') $('setupDays').value = '90';
-  }
   syncRangeControls();
 }));
 $('reset').addEventListener('click', () => {

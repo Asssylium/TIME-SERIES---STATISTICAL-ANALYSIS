@@ -33,14 +33,20 @@ from src.count_features import COUNT_TARGET  # noqa: E402
 from src.data_loader import XSMBDataLoader  # noqa: E402
 from src.diagnostics import evaluate_payouts  # noqa: E402
 from src.evaluator import evaluate_test_set  # noqa: E402
+from src.factored_eb_model import (  # noqa: E402
+    FactoredEBConfig, FactoredEBPredictor, extract_slot_digits_and_counts,
+    rank_top_k_ascending_tiebreak,
+)
 from src.prize_features import RAW_PRIZE_URL, build_prize_feature_dataset, normalize_prizes  # noqa: E402
 from src.prize_models import PrizeLGBMPredictor  # noqa: E402
 
 
-ALLOWED_MODELS = ("baseline", "lightgbm", "regularized", "poisson", "poisson_prize_90d", "both", "all")
+ALLOWED_MODELS = ("baseline", "lightgbm", "regularized", "poisson", "poisson_prize_90d", "plain_frequency_90d", "factored_eb", "both", "all")
 MAX_PRIZE_RANGE_DAYS = 31
 PRIZE_POISSON_HISTORY_DAYS = 90
 PRIZE_POISSON_N_ESTIMATORS = 100
+FACTORED_EB_CONFIG = FactoredEBConfig(grouping="pooled", window_calendar_days=365, alpha=5000.0)
+FACTORED_MODELS = ("plain_frequency_90d", "factored_eb")
 CONFIRMED_MODEL = "poisson_prize_90d"
 CONFIRMED_TOP_K = 3
 MAX_CONFIRMED_FORECASTS = 366
@@ -301,8 +307,9 @@ def _forecast_payload(result: Any, source_id: str, model: str, top_k: int, test_
 
 def _prize_range_analytics(
     prizes: pd.DataFrame, results: list[dict[str, Any]], top_k: int,
+    model_id: str = "poisson_prize_90d",
 ) -> dict[str, object]:
-    """Score settled Prize Poisson forecasts under the shared chart contract."""
+    """Score settled prize-based forecasts under the shared chart contract."""
     settled = [item for item in results if pd.Timestamp(item["target_date"]) in prizes.index]
     if not settled:
         return build_analytics_payload({}, {})
@@ -310,7 +317,7 @@ def _prize_range_analytics(
     frequency, _ = XSMBDataLoader().preprocess_and_build_matrices(prizes.reset_index())
     targets = pd.DatetimeIndex([item["target_date"] for item in settled])
     predictions = [
-        [entry["number"] for entry in item["forecasts"]["poisson_prize_90d"]]
+        [entry["number"] for entry in item["forecasts"][model_id]]
         for item in settled
     ]
     truth = [
@@ -326,8 +333,95 @@ def _prize_range_analytics(
         payout_mode="per_occurrence", stake=27_000, gross_payout=99_000,
     )
     return build_analytics_payload(
-        {"poisson_prize_90d": evaluation}, {"poisson_prize_90d": payout},
+        {model_id: evaluation}, {model_id: payout},
     )
+
+
+def _factored_model_payload(
+    source_id: str, model_id: str, top_k: int, target_date: str | None,
+    target_end_date: str | None = None, source_revision: str | None = None,
+) -> dict[str, Any]:
+    """Query fixed, causal 90-day frequency or Factored EB forecasts."""
+    if top_k != 3:
+        raise ValueError("Plain Frequency 90d and Factored EB are fixed to Top-3.")
+    prizes = normalize_prizes(_load_raw(source_id, source_revision))
+    dates, tens, units, counts, tiers = extract_slot_digits_and_counts(prizes.reset_index())
+    latest = dates[-1]
+    start = pd.Timestamp(target_date) if target_date is not None else latest + pd.Timedelta(days=1)
+    end = pd.Timestamp(target_end_date) if target_end_date is not None else start
+    if end < start:
+        raise ValueError("target_end_date must be on or after target_date.")
+    if end > latest + pd.Timedelta(days=1):
+        raise ValueError(f"The latest forecastable date for this source is {latest + pd.Timedelta(days=1):%Y-%m-%d}.")
+    targets = pd.date_range(start, end, freq="D")
+    if len(targets) > MAX_PRIZE_RANGE_DAYS:
+        raise ValueError(f"A model range may contain at most {MAX_PRIZE_RANGE_DAYS} calendar days.")
+    date_set = set(dates)
+    predictor = FactoredEBPredictor(FACTORED_EB_CONFIG) if model_id == "factored_eb" else None
+    results: list[dict[str, Any]] = []
+    excluded_dates: list[str] = []
+    for target in targets:
+        origin = target - pd.Timedelta(days=1)
+        if origin not in date_set or (target <= latest and target not in date_set):
+            if target_end_date is None:
+                raise ValueError(f"Target {target:%Y-%m-%d} requires observed draws on both the target and immediately preceding date.")
+            excluded_dates.append(target.strftime("%Y-%m-%d"))
+            continue
+        if predictor is not None:
+            forecast = predictor.predict_for_origin(dates, tens, units, tiers, target)
+            scores = forecast.expected_counts
+            window_draws = forecast.window_observed_draws
+            history_start = origin - pd.Timedelta(days=FACTORED_EB_CONFIG.window_calendar_days - 1)
+        else:
+            history_start = origin - pd.Timedelta(days=89)
+            mask = (dates >= history_start) & (dates <= origin)
+            window_draws = int(mask.sum())
+            raw_counts = counts[mask].sum(axis=0).astype(float)
+            scores = raw_counts * (27.0 / raw_counts.sum())
+        selected = rank_top_k_ascending_tiebreak(scores, k=3)
+        result: dict[str, Any] = {
+            "target_date": target.strftime("%Y-%m-%d"),
+            "data_through_date": origin.strftime("%Y-%m-%d"),
+            "forecast_horizon_days": 1,
+            "training_start_date": history_start.strftime("%Y-%m-%d"),
+            "training_end_date": origin.strftime("%Y-%m-%d"),
+            "window_observed_draws": window_draws,
+            "all_100_scores": scores.tolist(),
+            "forecasts": {model_id: [
+                {"number": f"{number:02d}", "score": float(scores[number])}
+                for number in selected
+            ]},
+            "evaluations": {}, "payouts": {},
+        }
+        if predictor is not None:
+            result["uniformity_pvalue"] = forecast.uniformity_pvalue
+            result["uniformity_gate_passed"] = forecast.uniformity_gate_passed
+            result["gated_picks"] = [f"{number:02d}" for number in forecast.gated_indices]
+        results.append(result)
+    if not results:
+        raise ValueError("No eligible target dates in the requested range.")
+    parameters = (
+        {"window_calendar_days": 90, "score_unit": "expected_occurrences"}
+        if model_id == "plain_frequency_90d" else {
+            "window_calendar_days": 365, "grouping": "pooled", "alpha": 5000.0,
+            "uniformity_pvalue_threshold": FACTORED_EB_CONFIG.uniformity_pvalue_threshold,
+            "ev_margin_delta": FACTORED_EB_CONFIG.ev_margin_delta,
+            "score_unit": "expected_occurrences",
+        }
+    )
+    common = {
+        "source": source_id, "model": model_id, "top_k": 3,
+        "test_days": parameters["window_calendar_days"],
+        "model_parameters": parameters,
+        "analytics": _prize_range_analytics(prizes, results, 3, model_id),
+    }
+    if target_end_date is None:
+        return _json_safe({**common, **results[0]})
+    return _json_safe({
+        **common, "target_start_date": start.strftime("%Y-%m-%d"),
+        "target_end_date": end.strftime("%Y-%m-%d"),
+        "result_count": len(results), "excluded_dates": excluded_dates, "results": results,
+    })
 
 
 def _prize_poisson_90d_result(
@@ -575,12 +669,16 @@ def forecast() -> Any:
             return jsonify({"error": f"{field} must use YYYY-MM-DD format."}), 400
     if target_end_date is not None and target_date is None:
         return jsonify({"error": "target_date is required when target_end_date is provided."}), 400
-    if target_end_date is not None and model != "poisson_prize_90d":
-        return jsonify({"error": "Date ranges are currently supported only by poisson_prize_90d."}), 400
+    if target_end_date is not None and model not in ("poisson_prize_90d", *FACTORED_MODELS):
+        return jsonify({"error": "Date ranges are supported by Poisson Prize 90d, Plain Frequency 90d, and Factored EB."}), 400
     try:
         if model == "poisson_prize_90d":
             return jsonify(_prize_poisson_90d_payload(
                 source_id, top_k, target_date, target_end_date, source_revision,
+            ))
+        if model in FACTORED_MODELS:
+            return jsonify(_factored_model_payload(
+                source_id, model, top_k, target_date, target_end_date, source_revision,
             ))
         result = run_pipeline(
             url=_source_url(source_id),

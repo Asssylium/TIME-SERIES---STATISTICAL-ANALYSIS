@@ -17,6 +17,8 @@ MODEL_LABELS = {
     "regularized": "Regularized presence",
     "poisson": "Poisson count",
     "poisson_prize_90d": "Poisson Prize 90d",
+    "plain_frequency_90d": "Plain Frequency 90d",
+    "factored_eb": "Factored EB",
 }
 
 

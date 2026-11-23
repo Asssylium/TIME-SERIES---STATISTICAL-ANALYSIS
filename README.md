@@ -92,6 +92,52 @@ An experimental alternative that uses normalized count-based features and regula
 
 Fits a Poisson LightGBM regressor to next-day occurrence counts, including repeats. Its ranked scores estimate expected occurrence counts, not appearance probabilities. It uses normalized count features and is available alongside the other models in the common command.
 
+### Regional XSMN/XSMT Poisson research
+
+The regional research path reads the validated combined CSV feeds published by
+`Asssylium/vietnam-lottery-xsmn-analysis`. It treats each province as a separate
+scheduled series, converts its 18 ordered prizes to two-digit occurrence counts,
+and builds every target from that province's immediately preceding observed draw.
+It does not assume that a weekly province draws on the next calendar day.
+
+Run the complete 2025 Top-3 walk-forward backtest with a trailing 90-calendar-day
+label window:
+
+```powershell
+python -m scripts.backtests.backtest_regional_prize_poisson `
+  --region all --start 2025-01-01 --end 2025-12-31 `
+  --history-days 90 --top-k 3
+```
+
+The resumable run writes a protocol with source hashes and model parameters,
+per-draw predictions, regional/province/month summaries, and a Markdown report
+under `work/reports/regional_prize_poisson_90d_top3_2025_all/`.
+
+### Hierarchical empirical-Bayes regional model
+
+The XSMN/XSMT count alternative models each province draw as an 18-trial
+multinomial. It estimates a pooled regional distribution and shrinks each
+province toward it with a Dirichlet prior fitted only on the discovery period.
+Hyperparameters are selected on 2020-2022, validated on 2023-2024, and audited
+on 2025-2026 without refitting to the audit result.
+
+```powershell
+python -m scripts.research.research_regional_hierarchical
+```
+
+The frozen configuration can then produce paper-trading forecasts. When no
+province is supplied, the command infers the provinces scheduled on that
+weekday from the recent source history.
+
+```powershell
+python -m scripts.operations.forecast_regional_hierarchical `
+  --region xsmn --target-date 2026-11-18
+```
+
+Current research selected extremely strong shrinkage toward the uniform
+distribution and did not establish a stable out-of-sample edge. Deployment is
+therefore explicitly marked experimental with wagering disabled (`NO_BET`).
+
 ## Validation strategy
 
 The project uses time-series validation instead of random cross-validation:
