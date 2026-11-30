@@ -28,6 +28,7 @@ let latestAnalytics = null;
 let latestConfirmedPayload = null;
 let latestAssumptionAnalytics = null;
 let chartViewport = { start: 0, end: null };
+const selectedConfirmationIds = new Set();
 
 for (const id of ['model', 'setupModel']) {
   const select = $(id);
@@ -687,6 +688,7 @@ function renderAnalytics(analytics) {
 
 function setAnalyticsModeLabels(mode) {
   const confirmed = mode === 'confirmed';
+  $('ledgerActions').hidden = !confirmed;
   $('analyticsPageKicker').textContent = confirmed ? 'CONFIRMED PERFORMANCE' : 'ASSUMPTION BACKTEST';
   $('analyticsPageTitle').textContent = confirmed ? 'Confirmed forecast charts' : 'Assumption charts';
   $('analyticsPageLede').textContent = confirmed
@@ -719,7 +721,7 @@ function renderEmptyConfirmedAnalytics() {
   renderLineChart('roiChart', [], 'cumulative_roi', true);
   $('analyticsPeriodLabel').textContent = 'No confirmed dates';
   const filter = $('analyticsModelFilter');
-  filter.innerHTML = '<option>Poisson Prize 90d · Top-3</option>';
+  filter.innerHTML = '<option>All confirmed entries</option>';
   filter.disabled = true;
 }
 
@@ -830,18 +832,69 @@ async function syncAnalyticsMode({ refresh = false } = {}) {
   }
 }
 
+function syncLedgerActions() {
+  const records = loadConfirmedForecasts();
+  const available = new Set(records.map((record) => record.confirmation_id));
+  for (const id of selectedConfirmationIds) if (!available.has(id)) selectedConfirmationIds.delete(id);
+  $('ledgerSelectionCount').textContent = `${selectedConfirmationIds.size} selected`;
+  $('removeSelectedConfirmations').disabled = selectedConfirmationIds.size === 0;
+  $('removeAllConfirmations').disabled = records.length === 0;
+  const boxes = [...$('analyticsDailyTable').querySelectorAll('input[data-confirmation-id]')];
+  const all = $('selectAllConfirmations');
+  if (all) {
+    all.checked = boxes.length > 0 && boxes.every((box) => box.checked);
+    all.indeterminate = boxes.some((box) => box.checked) && !all.checked;
+  }
+}
+
 function renderConfirmedDailyTable(records) {
   if (!records.length) {
     $('analyticsDailyTable').innerHTML = '<div class="empty"><strong>No confirmed forecasts yet</strong><p>Run a single-date Top-3 forecast and confirm it on the results page.</p></div>';
+    syncLedgerActions();
     return;
   }
-  $('analyticsDailyTable').innerHTML = `<table><thead><tr><th>Target date</th><th>Model</th><th>Confirmed at (UTC)</th><th>Entry type</th><th>Status</th><th>Confirmed Top-3</th><th>Actual matches</th><th>Hits</th><th>Paid occurrences</th><th>Stake</th><th>Receipts</th><th>Profit</th><th>Daily ROI</th></tr></thead><tbody>${records.map((row) => {
+  $('analyticsDailyTable').innerHTML = `<table><thead><tr><th><input class="ledger-select" id="selectAllConfirmations" type="checkbox" aria-label="Select all confirmations"></th><th>Target date</th><th>Model</th><th>Confirmed at (UTC)</th><th>Entry type</th><th>Status</th><th>Confirmed Top-3</th><th>Actual matches</th><th>Hits</th><th>Paid occurrences</th><th>Stake</th><th>Receipts</th><th>Profit</th><th>Daily ROI</th></tr></thead><tbody>${records.map((row) => {
     const settled = row.status === 'settled';
     const matches = settled && row.matching_numbers.length
       ? row.matching_numbers.map((item) => `${item.number}x${item.count}`).join(' · ') : '—';
     const roi = settled && row.stake ? `${(Number(row.profit) / Number(row.stake) * 100).toFixed(1)}%` : '—';
-    return `<tr><td><strong>${esc(row.target_date)}</strong></td><td>${esc(labels[row.model_id] || row.model_id)}</td><td>${esc(row.confirmed_at_utc)}</td><td>${esc(row.confirmation_kind || 'prospective')}</td><td>${esc(row.status)}</td><td>${row.numbers.map((number) => esc(number)).join(' · ')}</td><td>${esc(matches)}</td><td>${settled ? row.hits : '—'}</td><td>${settled ? row.paid_occurrences : '—'}</td><td>${settled ? formatMoney(row.stake) : '—'}</td><td>${settled ? formatMoney(row.receipts) : '—'}</td><td class="${settled ? (row.profit >= 0 ? 'profit-positive' : 'profit-negative') : ''}">${settled ? formatMoney(row.profit) : '—'}</td><td>${roi}</td></tr>`;
+    return `<tr><td><input class="ledger-select" type="checkbox" data-confirmation-id="${esc(row.confirmation_id)}" aria-label="Select ${esc(labels[row.model_id] || row.model_id)} confirmation for ${esc(row.target_date)}" ${selectedConfirmationIds.has(row.confirmation_id) ? 'checked' : ''}></td><td><strong>${esc(row.target_date)}</strong></td><td>${esc(labels[row.model_id] || row.model_id)}</td><td>${esc(row.confirmed_at_utc)}</td><td>${esc(row.confirmation_kind || 'prospective')}</td><td>${esc(row.status)}</td><td>${row.numbers.map((number) => esc(number)).join(' · ')}</td><td>${esc(matches)}</td><td>${settled ? row.hits : '—'}</td><td>${settled ? row.paid_occurrences : '—'}</td><td>${settled ? formatMoney(row.stake) : '—'}</td><td>${settled ? formatMoney(row.receipts) : '—'}</td><td class="${settled ? (row.profit >= 0 ? 'profit-positive' : 'profit-negative') : ''}">${settled ? formatMoney(row.profit) : '—'}</td><td>${roi}</td></tr>`;
   }).join('')}</tbody></table>`;
+  $('analyticsDailyTable').querySelectorAll('input[data-confirmation-id]').forEach((box) => box.addEventListener('change', () => {
+    if (box.checked) selectedConfirmationIds.add(box.dataset.confirmationId);
+    else selectedConfirmationIds.delete(box.dataset.confirmationId);
+    syncLedgerActions();
+  }));
+  $('selectAllConfirmations').addEventListener('change', (event) => {
+    $('analyticsDailyTable').querySelectorAll('input[data-confirmation-id]').forEach((box) => {
+      box.checked = event.target.checked;
+      if (box.checked) selectedConfirmationIds.add(box.dataset.confirmationId);
+      else selectedConfirmationIds.delete(box.dataset.confirmationId);
+    });
+    syncLedgerActions();
+  });
+  syncLedgerActions();
+}
+
+async function removeConfirmations(all = false) {
+  const records = loadConfirmedForecasts();
+  const ids = all ? new Set(records.map((record) => record.confirmation_id)) : new Set(selectedConfirmationIds);
+  if (!ids.size) return;
+  const label = all ? `all ${ids.size} confirmation${ids.size === 1 ? '' : 's'}` : `${ids.size} selected confirmation${ids.size === 1 ? '' : 's'}`;
+  if (!confirm(`Remove ${label} from this browser? This cannot be undone in the app.`)) return;
+  storeConfirmedForecasts(records.filter((record) => !ids.has(record.confirmation_id)));
+  selectedConfirmationIds.clear();
+  try {
+    await refreshConfirmedAnalytics({ quiet: true });
+    $('analyticsStatus').textContent = `Removed ${label} from this browser. Charts now use the remaining confirmations.`;
+  } catch (error) {
+    const remainingRows = (latestConfirmedPayload?.records || []).filter((row) => !ids.has(row.confirmation_id));
+    renderEmptyConfirmedAnalytics();
+    renderConfirmedDailyTable(remainingRows);
+    $('analyticsTable').innerHTML = '<div class="empty"><strong>Remaining confirmations need a refresh</strong><p>Use Refresh confirmed results to calculate the charts again.</p></div>';
+    $('analyticsStatus').textContent = `Removed ${label}. Could not refresh remaining results: ${error.message}`;
+    $('analyticsStatus').classList.add('error');
+  }
 }
 
 function renderConfirmedAnalytics(payload) {
@@ -978,6 +1031,8 @@ $('analyticsPeriod').addEventListener('change', updateAnalyticsDates);
 $('analyticsModelFilter').addEventListener('change', (event) => {
   if (currentAnalyticsMode() === 'assumption') renderAnalyticsDailyTable(event.target.value);
 });
+$('removeSelectedConfirmations').addEventListener('click', () => removeConfirmations());
+$('removeAllConfirmations').addEventListener('click', () => removeConfirmations(true));
 $('downloadAnalytics').addEventListener('click', downloadAnalyticsCsv);
 $('refreshSource').addEventListener('click', () => {
   refreshGithubSource().catch(() => {});

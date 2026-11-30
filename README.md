@@ -4,6 +4,8 @@ A Python-based research project for forecasting daily lottery draw outcomes usin
 
 This repository is designed for experimentation, backtesting, and research analysis. It is not a production gambling system and does not place bets or execute live transactions.
 
+**Start here for review:** [Model and calculation details](#model-and-calculation-details), [Reported results and limits](#reported-results-and-limits), and the [curated report index](reports/README.md). The main live forecast, historical backtests, and browser chart use related but distinct protocols; identify the model, date range, and refit schedule before comparing their numbers.
+
 ## Project goal
 
 The objective is to model the probability or expected frequency of each number appearing on the next day, then select a Top-K list of the most promising numbers based on predicted scores.
@@ -92,6 +94,28 @@ An experimental alternative that uses normalized count-based features and regula
 
 Fits a Poisson LightGBM regressor to next-day occurrence counts, including repeats. Its ranked scores estimate expected occurrence counts, not appearance probabilities. It uses normalized count features and is available alongside the other models in the common command.
 
+### Poisson Prize 90d
+
+The separate [Prize Poisson forecast](scripts/operations/forecast_prize_poisson_90d.py) adds features from all 27 ordered prize positions and fits on the latest 90 **calendar days of target labels** available before the forecast date. This is the model named `poisson_prize_90d` in the API; it is not `main.py --model poisson`.
+
+## Model and calculation details
+
+**Unit of prediction.** An XSMB draw has 27 prize results. For every observed date `t` and each two-digit ending `n` from `00` to `99`, the code builds one feature row. Its label is the number of times `n` occurs across all 27 prizes on **calendar date `t + 1`**: `Y(t+1,n) = sum over 27 prizes of 1(last two digits = n)`. Repeated endings count repeatedly, so the 100 labels for a complete target date sum to 27. If the next calendar date is absent, that label block is missing, not shifted to the next observed draw. See [count_features.py](src/count_features.py) and [prize_features.py](src/prize_features.py).
+
+**Inputs available at forecast time.** The 15 count-history inputs include candidate identity, current count and presence, gap since its last appearance, observed-day coverage, 7/14/30/60-calendar-day occurrence rates, and a historical co-occurrence summary. A rolling rate divides total occurrences by **observed** days in its window. The Prize model adds candidate tens and units digits plus seven features for each ordered prize position: its current two-digit ending, exact/tens/units matches, matching leading digits, prior-calendar-day match, and trailing 30-day match rate. Missing draw dates are not filled. Every input for a target date `D` comes from draws dated no later than `D - 1`; the target itself is excluded. The [feature builders](src/) define the exact columns.
+
+**Fit and rank.** For target date `D`, Prize Poisson fits a LightGBM Poisson regressor to labeled target dates in `[D - 90 days, D - 1 day]`, retaining all 100 candidate rows for each available labeled date. Thus 90 days means up to 90 independent draw dates, roughly 9,000 dependent candidate rows, not 9,000 independent draws. Default settings are 100 trees, learning rate 0.03, seven leaves, at least 200 rows per leaf, L2 penalty 20, seed 42, and one CPU worker; `number_id` is categorical. It predicts a nonnegative raw score `r_n` for each ending, then reports `s_n = 27 * r_n / sum(r_00 ... r_99)`. The scale makes the daily scores total 27 but cannot change their ranking. Select the three largest `s_n`; ties retain ascending ending order. These scores are not calibrated probabilities of a hit or validated betting odds. See [prize_models.py](src/prize_models.py) and the [forecast command](scripts/operations/forecast_prize_poisson_90d.py).
+
+**Scoring and assumed cash flow.** For chosen set `S_D` of three distinct endings, `paid_occurrences_D = sum(n in S_D) Y(D,n)` and `hit_D = 1(paid_occurrences_D > 0)`. Daily stake is `3 * 27,000 = 81,000 VND`; gross receipts are `99,000 * paid_occurrences_D`; profit is receipts minus stake; aggregate ROI is `sum(profit) / sum(stake)`. There is no separate stake refund. One matched occurrence produces **18,000 VND profit** at Top-3; two occurrences produce 117,000 VND profit. For identical dates, Top-K, and payout, higher ROI is equivalent to more paid occurrences. A different real payout or settlement rule changes the result.
+
+**Backtest protocol.** The [2026 model comparison](reports/current/model_comparison_90d_2026/report.md) refits each model before *every* eligible target date using only earlier labels, scores the same Top-3 target dates, and excludes dates whose draw or preceding calendar draw is unavailable. Its [protocol](reports/current/model_comparison_90d_2026/protocol.json) records the source URL and SHA-256, model parameters, payout, and excluded dates. A quarterly refit or once-per-year fit is a different strategy even if its model name is similar. The [1095-day comparison](reports/current/poisson_binary_1095d_2025_2026/report.md) uses quarterly refits and should be read separately.
+
+## Reported results and limits
+
+The curated [2026 daily-refit comparison](reports/current/model_comparison_90d_2026/report.md) used 300 eligible draws from 1 January through 1 November 2026 (five calendar dates excluded). With three selections per draw and the payout above, Prize Poisson 90d caught **280 paid occurrences**, had **180 profitable days**, spent **24,300,000 VND**, received **27,720,000 VND**, and returned **3,420,000 VND profit (14.07% ROI)**. On those same dates the regularized, binary Prize, and basic LightGBM models returned 5.11%, 7.56%, and 7.56% ROI respectively. [Daily rows](reports/current/model_comparison_90d_2026/daily.csv) and [summary rows](reports/current/model_comparison_90d_2026/summary.csv) permit independent recalculation.
+
+The [Prize-window experiment](reports/research/poisson_variants_2026_to_2026-11-05/report.md) ends **5 November 2026**, so its 304-day Prize 90d total of 285 occurrences and 14.58% ROI is a later snapshot, not a discrepancy in the 300-day report. The 90-day window and other variants have been compared on overlapping historical results. The [2025–2026 quarterly 1095-day report](reports/current/poisson_binary_1095d_2025_2026/report.md) shows substantially different year-by-year behavior: Poisson lost 1.54% in 2025 and gained 7.00% in 2026. Its different training window and refit schedule prevent a direct paired comparison with the daily 90-day figures. Historical positive ROI is therefore descriptive, not evidence of a reliable future edge. A prospective assessment should freeze the model and payout rule before new draws and log each forecast before results arrive.
+
 ### Regional XSMN/XSMT Poisson research
 
 The regional research path reads the validated combined CSV feeds published by
@@ -153,9 +177,9 @@ This avoids leakage and reflects the constraints of real forecasting.
 ### Web application
 
 Run the Flask API locally to use the same browser dashboard deployed on Vercel.
+Open PowerShell in the repository root, then run:
 
 ```powershell
-Set-Location 'D:\TIME-SERIES & STATISTICAL ANALYSIS'
 uv run --with-requirements requirements.txt python -m flask --app api.index run --port 8000
 ```
 
@@ -252,17 +276,13 @@ is explicitly excluded, including when restored from an older build cache.
 
 After changing these deployment settings, redeploy without the build cache.
 
-Open PowerShell in the repository folder:
+For command-line examples below, open PowerShell in the repository folder and use [uv](https://docs.astral.sh/uv/getting-started/installation/) with the checked-in requirements:
 
 ```powershell
-Set-Location 'D:\TIME-SERIES & STATISTICAL ANALYSIS'
-$python = 'C:\Program Files\PostgreSQL\18\pgAdmin 4\python\python.exe'
-function py { & $python -c "import os,runpy,sys; sys.path[:0]=[r'D:\xsmb-model-check\deps',os.getcwd()]; a=sys.argv[1:]; m=a[0]=='-m'; t=a[1] if m else a[0]; sys.argv=a[1:] if m else a; (runpy.run_module if m else runpy.run_path)(t,run_name='__main__')" @args }
+function py { uv run --with-requirements requirements.txt python @args }
 ```
 
-Run this short setup once in each new PowerShell window. Then `py main.py ...` and `py -m unittest ...` use the configured interpreter and dependencies. These paths are specific to this machine; change them if your Python or dependency folder is elsewhere.
-
-On a different machine with Python on `PATH`, install dependencies once:
+Run this setup in each new PowerShell window. The `py` function below is a local shorthand for `uv run`; it is not the Windows Python launcher. Alternatively, with Python already installed, install dependencies once and replace `py` in the examples with `python`:
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -309,7 +329,7 @@ py main.py --model poisson --top-k 3
 `main.py --model poisson` is the **Poisson Count** model (count/frequency features and all available history); it is not the Prize-feature model. To forecast the next draw with **Poisson Prize 90d** (ordered features from all 27 prize positions, rolling 90-day training window), run:
 
 ```powershell
-uv run --with-requirements requirements.txt python forecast_prize_poisson_90d.py
+uv run --with-requirements requirements.txt python -m scripts.operations.forecast_prize_poisson_90d
 ```
 
 The forecast command downloads the raw prize feed and prints the Top 3 for the day after its latest complete draw. Use `--top-k 5` to print five endings, or `--url <CSV_URL>` to supply another raw prize feed. `compare_models_2026.py --model poisson --history-days 90` is for historical evaluation/backtesting, not forecasting an outcome that has not been published.
@@ -317,7 +337,7 @@ The forecast command downloads the raw prize feed and prints the Top 3 for the d
 `main.py` downloads its default live frequency feed each time it runs; it does not reuse the previous run's data. For a refreshed 2026 profit/loss comparison of Regularized, Poisson, Binary, and LightGBM using a rolling 90-day training window, run:
 
 ```powershell
-py compare_models_2026.py
+py -m scripts.backtests.compare_models_2026
 ```
 
 This downloads the latest raw-prize CSV, evaluates all models on the same available dates and Top 3 using the current payout rule, and writes a dated run under `work/reports/`. Run it again after the source publishes a new draw to refresh the comparison. Promote only reviewed results to the curated `reports/` tree. The source may lag, and missing dates are excluded rather than counted as losses; this command is on demand, not a scheduled background job.
@@ -325,7 +345,7 @@ This downloads the latest raw-prize CSV, evaluates all models on the same availa
 To see each day's Top 3 hit/miss and cash flow for Poisson in October:
 
 ```powershell
-py compare_models_2026.py --start 2026-10-01 --end 2026-10-31 --model poisson
+py -m scripts.backtests.compare_models_2026 --start 2026-10-01 --end 2026-10-31 --model poisson
 ```
 
 The report includes the winning numbers and occurrence counts, daily cost, gross receipts, and net profit/loss. It also downloads the current feed each time; `--end` limits scored target dates even when the feed has newer draws.
@@ -333,9 +353,9 @@ The report includes the winning numbers and occurrence counts, daily cost, gross
 To research whether a different Top-3 ranking or repeat filter improves hit rate without changing the forecast command, first generate daily walk-forward scores for a selection period, then compare them with the previously reviewed 2026 stress-test cache:
 
 ```powershell
-py compare_models_2026.py --start 2025-01-01 --end 2025-12-31 --history-days 90 --top-k 3 --model all --output work\reports\repeat_selection_2025
-py compare_models_2026.py --start 2026-01-01 --end 2026-10-31 --history-days 90 --top-k 3 --model all --output work\reports\repeat_stress_2026
-py analyze_repeat_strategies.py --selection-cache work\reports\repeat_selection_2025\cache --stress-cache work\reports\repeat_stress_2026\cache --output work\reports\repeat_strategy_analysis
+py -m scripts.backtests.compare_models_2026 --start 2025-01-01 --end 2025-12-31 --history-days 90 --top-k 3 --model all --output work\reports\repeat_selection_2025
+py -m scripts.backtests.compare_models_2026 --start 2026-01-01 --end 2026-10-31 --history-days 90 --top-k 3 --model all --output work\reports\repeat_stress_2026
+py -m scripts.research.analyze_repeat_strategies --selection-cache work\reports\repeat_selection_2025\cache --stress-cache work\reports\repeat_stress_2026\cache --output work\reports\repeat_strategy_analysis
 ```
 
 The research report compares Poisson, binary presence ranking, trailing 90-day frequency, and Poisson selections that exclude numbers chosen in the preceding one or three calendar days. It selects by hit rate on 2025 and reports 2026 only as a previously reviewed stress test; it does not change `main.py` or establish future profitability.
@@ -422,13 +442,13 @@ These are on-demand, potentially lengthy experiments, not daily commands. Choose
 
 ```powershell
 # Full research workflow
-py research.py --output work/reports/research_run_01
+py -m scripts.research.research --output work/reports/research_run_01
 
 # Period-based backtest over a chosen historical date range
 py -m scripts.backtests.backtest_periods --start 2026-01-01 --end 2026-10-29 --period-days 90 --workers 2 --output work/reports/backtest_run_01
 
 # Daily-refit regularized-model backtest
-py backtest_regularized.py --year 2025 --end 2025-12-31 --top-k 10 --workers 2 --output work/reports/regularized_run_01
+py -m scripts.backtests.backtest_regularized --year 2025 --end 2025-12-31 --top-k 10 --workers 2 --output work/reports/regularized_run_01
 
 # Train and compare ordered-prize models; choose the forecast date explicitly
 py -m scripts.operations.train_prize_model --forecast-date 2026-11-02 --top-k 5 --output work/reports/prize_model_run_01
@@ -437,7 +457,7 @@ py -m scripts.operations.train_prize_model --forecast-date 2026-11-02 --top-k 5 
 py -m scripts.operations.diagnose_signal --source data/processed/xsmb_prizes_2026-10-30.csv --output work/reports/signal_diagnostics_run_01 --permutations 499
 
 # Test pairwise co-occurrence against a fair independent-draw null
-py analyze_pair_dependence.py --source data/processed/xsmb_prizes_2026-10-30.csv --output work/reports/pair_dependence_research_run_01
+py -m scripts.research.analyze_pair_dependence --source data/processed/xsmb_prizes_2026-10-30.csv --output work/reports/pair_dependence_research_run_01
 
 # Research Top-3 predictions over three-digit endings (000-999)
 py -m scripts.research.research_top3_3digit --source reports/prize_model_2026-10-30/source_snapshot.csv --output work/reports/top3_3digit_research_run_01
@@ -461,7 +481,7 @@ Both experiments are isolated from the default forecast command and refuse to ov
 `audit_experiment.py` is a fixed, retrospective audit that reads a particular existing snapshot under `reports/` and writes to its preset audit directory. Run it only when intentionally reproducing that audit:
 
 ```powershell
-py audit_experiment.py
+py -m scripts.operations.audit_experiment
 ```
 
 ### Tests
