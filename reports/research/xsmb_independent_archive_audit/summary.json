@@ -1,0 +1,86 @@
+{
+  "snapshot_sha256": "6c59d4ec42c1c85718badbeb7e239641602519ee18a47ed08138da1b8163e084",
+  "archive_quarters": [
+    {
+      "url": "https://raw.githubusercontent.com/itgi8vn/api-kqxs-archives-quarterly/main/archives/2022/Q1/kqxs_2022_Q1.sqlite",
+      "sha256": "08eafaaa82424d85748600b5aaa4c2a56ae659b14e8d378f525a6012e49a52e9",
+      "mb_draws": 90,
+      "mb_prize_rows": 2430
+    },
+    {
+      "url": "https://raw.githubusercontent.com/itgi8vn/api-kqxs-archives-quarterly/main/archives/2022/Q3/kqxs_2022_Q3.sqlite",
+      "sha256": "8789f2f7c855c120e1f623bb8b22dd4d107d3747167ceade6f4f79bef1c6752f",
+      "mb_draws": 92,
+      "mb_prize_rows": 2484
+    },
+    {
+      "url": "https://raw.githubusercontent.com/itgi8vn/api-kqxs-archives-quarterly/main/archives/2023/Q1/kqxs_2023_Q1.sqlite",
+      "sha256": "6aa21285f0460d31ac76c52f3b9b0adec2590a0bc6f1cdd295316971860f2890",
+      "mb_draws": 90,
+      "mb_prize_rows": 2430
+    },
+    {
+      "url": "https://raw.githubusercontent.com/itgi8vn/api-kqxs-archives-quarterly/main/archives/2024/Q1/kqxs_2024_Q1.sqlite",
+      "sha256": "348ed345b5fc3f2b0677d376a4ce623adf85b71541e337b038b213ff62720f1f",
+      "mb_draws": 91,
+      "mb_prize_rows": 2457
+    },
+    {
+      "url": "https://raw.githubusercontent.com/itgi8vn/api-kqxs-archives-quarterly/main/archives/2024/Q2/kqxs_2024_Q2.sqlite",
+      "sha256": "9ab359916bbb8b110fed8e94422d8a9994a2de2cdf9a4f02543402edf9a5ef1e",
+      "mb_draws": 91,
+      "mb_prize_rows": 2457
+    },
+    {
+      "url": "https://raw.githubusercontent.com/itgi8vn/api-kqxs-archives-quarterly/main/archives/2024/Q3/kqxs_2024_Q3.sqlite",
+      "sha256": "9552f76da4eec3f397b8a5803973f24e3c91232f895cc6c9b85f07164cc4018b",
+      "mb_draws": 92,
+      "mb_prize_rows": 2484
+    },
+    {
+      "url": "https://raw.githubusercontent.com/itgi8vn/api-kqxs-archives-quarterly/main/archives/2024/Q4/kqxs_2024_Q4.sqlite",
+      "sha256": "d986b1f28a064ea994ab519bd9ef448989a45cb0db4d3e0e50472465c86ac07c",
+      "mb_draws": 92,
+      "mb_prize_rows": 2484
+    }
+  ],
+  "target_dates": 365,
+  "status_counts": {
+    "match": 365
+  },
+  "archive_only_2024_dates": [
+    "2024-02-09",
+    "2024-02-10",
+    "2024-02-11",
+    "2024-02-12"
+  ],
+  "archive_only_2024_all_zero": true,
+  "independent_2024_units_counts": [
+    990,
+    934,
+    1086,
+    977,
+    895,
+    969,
+    1037,
+    924,
+    876,
+    1086
+  ],
+  "snapshot_2024_units_counts": [
+    990,
+    934,
+    1086,
+    977,
+    895,
+    969,
+    1037,
+    924,
+    876,
+    1086
+  ],
+  "independent_2024_naive_chisquare_p": 9.404595833473129e-08,
+  "independent_2024_chisquare_statistic": 50.3134847554737,
+  "independent_2024_draw_rotation_p": 0.0001999600079984003,
+  "caveat": "Independent repository, but upstream source independence and draw procedures are undocumented."
+}

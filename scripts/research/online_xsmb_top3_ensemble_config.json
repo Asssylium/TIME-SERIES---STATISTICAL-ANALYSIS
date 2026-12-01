@@ -1,0 +1,28 @@
+{
+  "protocol_version": 1,
+  "source": "data/processed/xsmb_prizes_2026-11-06.csv",
+  "poisson_cache": "work/reports/poisson_model_comparison_2020_2026_daily_refit/cache",
+  "decision_history_start_year": 2020,
+  "test_start_year": 2022,
+  "test_end_year": 2026,
+  "top_k": 3,
+  "frequency_windows_calendar_days": [90, 365],
+  "model_order": ["frequency_90d", "frequency_365d", "poisson_prize_90d"],
+  "online_update": {
+    "prior_settled_draws": 90,
+    "recency_half_life_observed_draws": 30,
+    "neutral_prior_draw_equivalents": 30,
+    "softmax_temperature": 6.0,
+    "reward": "paid_occurrences_of_each_models_top3_on_settled_draw"
+  },
+  "vote": "Each model gives one vote to each of its Top-3 endings. Sum model weights for each ending, pick three highest totals, ties by ending ascending. Equal-vote diagnostic fixes all weights at 1/3.",
+  "stake_per_number_vnd": 27000,
+  "gross_payout_per_occurrence_vnd": 99000,
+  "paired_uncertainty": {
+    "block_length_observed_draws": 14,
+    "resamples": 4000,
+    "confidence": 0.95,
+    "seed": 9631
+  },
+  "decision_rule": "For each eligible target, calculate all model Top-3 sets using only earlier draws and archived causal Poisson scores. Before reading the target outcome, compute each models recent paid-occurrence reward from up to 90 prior eligible settled draws. Exponential recency weights have a 30-observed-draw half-life. Shrink each reward mean toward that windows pooled three-model mean with 30 neutral draw-equivalents. Apply softmax with temperature 6 to get vote weights. Uniform weights apply when no prior settled dates exist. Update history only after scoring the target. One fixed protocol is evaluated without tuning on test years."
+}

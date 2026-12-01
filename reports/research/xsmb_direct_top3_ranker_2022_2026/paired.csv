@@ -1,0 +1,3 @@
+benchmark,test_draws,mean_paid_occurrence_delta_per_draw,block95_low_occurrences_per_draw,block95_high_occurrences_per_draw,net_profit_delta_vnd
+frequency_90d,1745,-0.06131805157593123,-0.12836676217765042,0.008022922636103151,-10593000
+poisson_prize_90d,1745,-0.024068767908309457,-0.09055873925501427,0.04297994269340974,-4158000

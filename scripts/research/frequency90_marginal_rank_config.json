@@ -1,0 +1,21 @@
+{
+  "protocol_version": 1,
+  "source": "data/processed/xsmb_prizes_2026-11-06.csv",
+  "decision_history_start_year": 2020,
+  "test_start_year": 2022,
+  "test_end_year": 2026,
+  "lookback_years": 2,
+  "minimum_prior_draws": 500,
+  "ranking_window_calendar_days": 90,
+  "candidate_ranks": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+  "stake_per_number_vnd": 27000,
+  "gross_payout_per_occurrence_vnd": 99000,
+  "uncertainty": {
+    "method": "circular_moving_blocks_of_observed_draw_dates",
+    "block_length_draws": 14,
+    "resamples": 4000,
+    "one_sided_familywise_alpha": 0.05,
+    "seed": 8421
+  },
+  "decision_rule": "At January 1, use only the preceding two calendar years of out-of-sample 90-day frequency rankings on common eligible dates. Bootstrap whole 14-draw date blocks, preserving all ten rank outcomes together. For each rank, use its one-sided alpha/10 lower quantile of mean paid occurrences per draw. Buy that rank if and only if its lower bound strictly exceeds 27000/99000. Skip every other rank, including gaps; buy no picks if none pass. Freeze the selected rank set for the entire year. If fewer than 500 prior draws exist, buy no picks."
+}

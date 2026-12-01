@@ -10,6 +10,9 @@ Thư mục này chỉ giữ các kết quả đã được chọn để tham kh�
 
 ## Nghiên cứu được giữ lại
 
+- [Kiểm toán tín hiệu dự báo XSMB 2005–2026](./research/stable_signal_2005_2026/report.md)
+- [Đối chiếu nguồn độc lập XSMB và lệch chữ số năm 2024](./research/xsmb_independent_archive_audit/report.md)
+
 - [Giới hạn Top-3 trong 000–099](./research/top3_000_099_2025_2026/report.md)
 - [Top-3 ba chữ số 000–999](./research/top3_3digit_2025_2026/report.md)
 - [Nghiên cứu mô hình nền](./research/baseline_model_2026/report.md)

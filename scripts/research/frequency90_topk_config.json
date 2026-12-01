@@ -1,0 +1,15 @@
+{
+  "protocol_version": 1,
+  "source": "data/processed/xsmb_prizes_2026-11-06.csv",
+  "decision_history_start_year": 2020,
+  "test_start_year": 2022,
+  "test_end_year": 2026,
+  "lookback_years": 2,
+  "minimum_prior_draws": 500,
+  "ranking_window_calendar_days": 90,
+  "candidate_k": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+  "fallback_k_if_history_insufficient": 3,
+  "stake_per_number_vnd": 27000,
+  "gross_payout_per_occurrence_vnd": 99000,
+  "selection_rule": "At January 1, maximize average prior net profit per eligible draw across the preceding two calendar years, using only prior out-of-sample outcomes from the identical fixed 90-day frequency ranking. Ties choose smaller K. Require at least 500 common prior draws; otherwise use K=3. Freeze K through the whole test year. No outcome from the selected year affects its choice. No abstention gate or model selection."
+}

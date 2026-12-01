@@ -1,0 +1,8 @@
+{
+  "source_sha256": "24b847a8b4f3db5acecbc9f93c8b6478b617460401b4000cf842f5dc7e46f9cc",
+  "config_sha256": "9ff669b7f7580f136699197fa2f5ee9af2470d4a274412577374e1d4353ab66f",
+  "poisson_cache_files": 2443,
+  "test_draws": 1745,
+  "objective": "negative soft Top-3 occurrence sum",
+  "payout_reconciled_with": "src.diagnostics.evaluate_payouts: per_occurrence"
+}

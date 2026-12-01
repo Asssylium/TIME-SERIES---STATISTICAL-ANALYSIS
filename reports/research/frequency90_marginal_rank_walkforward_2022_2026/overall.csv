@@ -1,0 +1,3 @@
+rule,eligible_draws,forecast_draws,coverage,total_picks,paid_occurrences,stake_vnd,receipts_vnd,net_profit_vnd,roi,max_drawdown_vnd
+fixed_top3,1745,1745,1.0,5235,1503,141345000,148797000,7452000,0.05272206303724929,4050000
+marginal_rank_gate,1745,0,0.0,0,0,0,0,0,,0

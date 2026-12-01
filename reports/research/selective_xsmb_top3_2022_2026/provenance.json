@@ -1,0 +1,20 @@
+{
+  "config_sha256": "4d9950e317da2f99c76541cb18b093bc7102c423bf372e1bd065ee311abc3427",
+  "source_sha256": "24b847a8b4f3db5acecbc9f93c8b6478b617460401b4000cf842f5dc7e46f9cc",
+  "poisson_cache_count": 2443,
+  "candidate_names": [
+    "blend_balanced_a0",
+    "blend_balanced_a365",
+    "blend_balanced_a90",
+    "blend_long_a0",
+    "blend_long_a365",
+    "blend_long_a90",
+    "blend_short_a0",
+    "blend_short_a365",
+    "blend_short_a90",
+    "frequency_90d",
+    "poisson_prize_90d"
+  ],
+  "common_dates": 2443,
+  "payout_verification": "src.diagnostics.evaluate_payouts per_occurrence; gross receipts exclude stake refund"
+}

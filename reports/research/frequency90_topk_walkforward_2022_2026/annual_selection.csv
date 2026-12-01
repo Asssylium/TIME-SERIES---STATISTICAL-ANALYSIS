@@ -1,0 +1,6 @@
+year,chosen_k,prior_draws,prior_start,prior_end,prior_mean_profit_per_draw_vnd,reason
+2022,4,698,2020-01-01,2021-12-31,2488.5386819484243,highest_prior_net_profit_per_draw
+2023,4,720,2021-01-01,2022-12-31,3925.0,highest_prior_net_profit_per_draw
+2024,3,720,2022-01-01,2023-12-31,5075.0,highest_prior_net_profit_per_draw
+2025,10,721,2023-01-01,2024-12-31,7502.0804438280165,highest_prior_net_profit_per_draw
+2026,10,721,2024-01-01,2025-12-31,4618.585298196948,highest_prior_net_profit_per_draw

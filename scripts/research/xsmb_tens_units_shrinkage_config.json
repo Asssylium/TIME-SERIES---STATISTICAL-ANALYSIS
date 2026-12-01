@@ -1,0 +1,21 @@
+{
+  "protocol_version": 1,
+  "source": "data/processed/xsmb_prizes_2026-11-06.csv",
+  "reference_daily": "reports/research/xsmb_ranker_identity_ablation_2022_2026/daily.csv",
+  "test_start_year": 2022,
+  "test_end_year": 2026,
+  "top_k": 3,
+  "group_history_calendar_days": 365,
+  "candidate_history_calendar_days": 90,
+  "group_uniform_prior_draw_equivalents": 365,
+  "candidate_additive_prior_draw_equivalents": 90,
+  "model_rule": "For each target date use only earlier draws. Estimate each tens and units group's occurrence rate per draw over 365 calendar days, shrinking each 10-ending group to 2.7 occurrences/draw using 365 prior-draw equivalents. Form each candidate prior as shrunken tens-per-ending rate plus shrunken units-per-ending rate minus uniform 0.27. Shrink its 90-day own occurrence rate toward that additive prior using 90 prior-draw equivalents. Rank descending posterior expected occurrence/draw with ascending-ending ties. This rule is fixed before replay; no fitted candidate ID effect or LightGBM objective.",
+  "stake_per_number_vnd": 27000,
+  "gross_payout_per_occurrence_vnd": 99000,
+  "paired_uncertainty": {
+    "block_length_observed_draws": 14,
+    "resamples": 4000,
+    "confidence": 0.95,
+    "seed": 10637
+  }
+}

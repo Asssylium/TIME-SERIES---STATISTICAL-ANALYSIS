@@ -1,0 +1,38 @@
+{
+  "protocol_version": 1,
+  "source": "data/processed/xsmb_prizes_2026-11-06.csv",
+  "poisson_cache": "work/reports/poisson_model_comparison_2020_2026_daily_refit/cache",
+  "test_start_year": 2022,
+  "test_end_year": 2026,
+  "training_target_window_calendar_days": 365,
+  "minimum_training_draws": 300,
+  "top_k": 3,
+  "objective": {
+    "name": "smooth_top3_occurrence_sum",
+    "soft_selection_temperature": 1.0,
+    "hessian_floor": 0.001,
+    "description": "For each 100-number draw group, choose a soft score threshold whose sigmoid selection probabilities sum to three. Minimize the negative sum of actual repeated occurrence counts times those soft selection probabilities. Use an analytical groupwise gradient and a positive diagonal curvature proxy for LightGBM. Final picks are hard Top-3 scores."
+  },
+  "model_parameters": {
+    "n_estimators": 100,
+    "learning_rate": 0.03,
+    "num_leaves": 7,
+    "min_child_samples": 200,
+    "reg_lambda": 20.0,
+    "random_state": 42,
+    "n_jobs": 1,
+    "verbosity": -1,
+    "deterministic": true,
+    "force_col_wise": true
+  },
+  "tie_policy": "Descending score, ascending ending number",
+  "stake_per_number_vnd": 27000,
+  "gross_payout_per_occurrence_vnd": 99000,
+  "paired_uncertainty": {
+    "block_length_observed_draws": 14,
+    "resamples": 4000,
+    "confidence": 0.95,
+    "seed": 10637
+  },
+  "training_rule": "For each January 1 test-year boundary, fit a new ranker on complete 100-number groups whose target dates fall in the preceding 365 calendar days and strictly precede that boundary. Freeze the fitted model for that entire test year while updating causal per-draw input features. Do not tune parameters using test-year outcomes. Compare on dates common to the ranker, plain frequency 90d, and the existing daily-refit Poisson Prize 90d archive."
+}

@@ -1,0 +1,2 @@
+test_draws,paid_occurrence_delta,mean_occurrence_delta_per_draw,block95_low,block95_high,net_profit_delta_vnd,dates_with_detections,detected_candidate_dates,changed_pick_set_dates,better_dates,worse_dates,gross_gain_occurrences,gross_loss_occurrences
+1745,-4,-0.002292263610315186,-0.007449856733524355,0.0017335243553009117,-396000,37,38,20,2,5,2,-6

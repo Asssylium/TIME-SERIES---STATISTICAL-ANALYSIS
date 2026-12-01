@@ -1,0 +1,29 @@
+{
+  "protocol_version": 1,
+  "source": "data/processed/xsmb_prizes_2026-11-06.csv",
+  "reference_daily": "reports/research/frequency90_shrunk_tiebreak_2022_2026/daily.csv",
+  "test_start_year": 2022,
+  "test_end_year": 2026,
+  "primary_window_calendar_days": 90,
+  "recent_window_calendar_days": 30,
+  "older_window_calendar_days": 60,
+  "minimum_recent_observed_draws": 20,
+  "minimum_older_observed_draws": 40,
+  "detection": {
+    "name": "conditional_two_sided_binomial_doubled_tail_with_daily_bh",
+    "bh_q": 0.10,
+    "description": "For each ending, compare repeated paid occurrence counts in the latest 30 calendar days versus the preceding 60. Under equal Poisson rates, condition on their total and use a Binomial(total, observed_recent_draws / observed_90_draws) doubled-tail p-value. Apply Benjamini-Hochberg q=0.10 across the 100 endings separately for each target draw. A detected shift has p at or below the largest accepted BH threshold. This is a fixed screening rule, not a guaranteed false-discovery rate under dependent endings."
+  },
+  "adaptation_fraction_of_recent_minus_baseline": 0.5,
+  "ranking_rule": "The baseline score is exact paid occurrences per observed draw in the preceding 90 calendar days. For endings with a detected 30-versus-previous-60-day shift, score = baseline + 0.5*(recent_30d_rate - baseline). For all other endings score = baseline. Rank descending score with ascending-ending ties. All histories stop strictly before the target; all 27 repeated prize occurrences are kept.",
+  "top_k": 3,
+  "stake_per_number_vnd": 27000,
+  "gross_payout_per_occurrence_vnd": 99000,
+  "paired_uncertainty": {
+    "block_length_observed_draws": 14,
+    "resamples": 4000,
+    "confidence": 0.95,
+    "seed": 10637
+  },
+  "decision_rule": "Compare candidate with plain 90-day frequency on identical 2022-November 5 2026 dates. Improvement requires strictly more overall paid Top-3 occurrences, equivalent to higher profit and ROI at equal three-pick stake. Yearly results, coverage, changed picks, detected shifts, and drawdown are diagnostics. No tuning of the detector or adaptation weight after viewing results. If no improvement, retain the plain 90-day baseline."
+}

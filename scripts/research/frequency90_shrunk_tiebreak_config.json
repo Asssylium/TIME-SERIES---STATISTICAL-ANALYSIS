@@ -1,0 +1,23 @@
+{
+  "protocol_version": 1,
+  "source": "data/processed/xsmb_prizes_2026-11-06.csv",
+  "reference_daily": "reports/research/xsmb_ranker_identity_ablation_2022_2026/daily.csv",
+  "test_start_year": 2022,
+  "test_end_year": 2026,
+  "primary_window_calendar_days": 90,
+  "tiebreak_window_calendar_days": 365,
+  "tiebreak_uniform_prior_draw_equivalents": 365,
+  "tiebreak_min_posterior_gap_occurrences_per_draw": 0.02,
+  "top_k": 3,
+  "baseline_tie_policy": "Descending 90-day paid occurrence count, then ascending ending number",
+  "candidate_tie_policy": "Descending 90-day paid occurrence count. Within an exact 90-day count tie, begin with the smallest remaining ending; promote the remaining ending with the highest 365-day posterior mean only if its mean exceeds the smallest ending's by at least 0.02 occurrences per draw. Repeat until the tie group is ordered. Equal posterior means favor the smaller ending. The posterior mean adds 365 equivalent uniform draws at 0.27 occurrences per ending per draw. All windows stop strictly before target date.",
+  "stake_per_number_vnd": 27000,
+  "gross_payout_per_occurrence_vnd": 99000,
+  "paired_uncertainty": {
+    "block_length_observed_draws": 14,
+    "resamples": 4000,
+    "confidence": 0.95,
+    "seed": 10637
+  },
+  "decision_rule": "Compare candidate and baseline on identical 2022-November 5 2026 dates. Success requires strictly more overall paid occurrences, equivalent to higher net profit and ROI at fixed three-pick stake. If no success, retain current ascending-ending tie-break and close this model-search line. No post-result changes to prior strength, evidence gap, payout, or eligible dates."
+}

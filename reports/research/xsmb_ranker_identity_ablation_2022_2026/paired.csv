@@ -1,0 +1,4 @@
+contrast,mean_occurrence_delta_per_draw,block95_low,block95_high,paid_occurrence_delta,net_profit_delta_vnd
+ranker_without_id_minus_ranker_with_id,0.019484240687679084,-0.04126074498567335,0.07851002865329514,34,3366000
+ranker_without_id_minus_frequency_90d,-0.04183381088825215,-0.10487106017191977,0.018911174785100286,-73,-7227000
+ranker_with_id_minus_frequency_90d,-0.06131805157593123,-0.12836676217765042,0.008022922636103151,-107,-10593000

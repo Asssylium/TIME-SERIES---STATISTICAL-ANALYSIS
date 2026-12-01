@@ -1,0 +1,7 @@
+{
+  "source_sha256": "24b847a8b4f3db5acecbc9f93c8b6478b617460401b4000cf842f5dc7e46f9cc",
+  "reference_daily_sha256": "d25430079aafdb7f27cba80f7691fa26fa3d68b3278f2ad94e167ef2c63e8413",
+  "config_sha256": "96dd10901f216bac02e8f1977a0a0382abc65fc570b0920846866b5c32e8b2d1",
+  "eligible_dates": 1745,
+  "payout_reconciled_with": "src.diagnostics.evaluate_payouts: per_occurrence"
+}

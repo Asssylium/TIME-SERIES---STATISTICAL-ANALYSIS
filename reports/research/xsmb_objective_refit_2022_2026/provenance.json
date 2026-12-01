@@ -1,0 +1,8 @@
+{
+  "source_sha256": "24b847a8b4f3db5acecbc9f93c8b6478b617460401b4000cf842f5dc7e46f9cc",
+  "config_sha256": "77889ff5c3cb53f8833b87ec65edbf934cc2c60012ba9777e387ea8a44224c65",
+  "test_draws": 1745,
+  "last_test_date": "2026-11-05",
+  "feature_columns": 206,
+  "payout_reconciled_with": "src.diagnostics.evaluate_payouts: per_occurrence"
+}

@@ -1,0 +1,27 @@
+{
+  "protocol_version": 1,
+  "source": "data/processed/xsmb_prizes_2026-11-06.csv",
+  "poisson_cache": "work/reports/poisson_model_comparison_2020_2026_daily_refit/cache",
+  "evaluation_start_year": 2022,
+  "evaluation_end_year": 2026,
+  "prior_years": 2,
+  "minimum_prior_draws": 500,
+  "top_k": 3,
+  "stake_per_number_vnd": 27000,
+  "gross_payout_per_occurrence_vnd": 99000,
+  "frequency_windows_calendar_days": [30, 90, 365],
+  "blend_candidates": {
+    "blend_short": [0.5, 0.3, 0.2],
+    "blend_balanced": [0.3333333333333333, 0.3333333333333333, 0.3333333333333333],
+    "blend_long": [0.2, 0.3, 0.5]
+  },
+  "uniform_prior_observed_days": [0, 90, 365],
+  "uncertainty": {
+    "method": "circular_moving_blocks_of_observed_draw_dates",
+    "block_length": 14,
+    "resamples": 4000,
+    "familywise_one_sided_alpha": 0.05,
+    "seed": 7319
+  },
+  "selection": "At each January 1, use only the previous two calendar years of common-date out-of-sample daily outcomes. For each of 11 strategies, bootstrap its mean paid occurrences per draw and take the lower alpha/11 quantile. Choose the strategy with the largest lower bound only if it strictly exceeds 3*27000/99000 occurrences per draw; otherwise abstain for the whole year. Exact ties use strategy name ascending. A partial current year is never used to choose itself."
+}

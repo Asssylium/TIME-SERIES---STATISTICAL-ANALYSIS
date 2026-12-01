@@ -1,0 +1,38 @@
+{
+  "protocol_version": 1,
+  "source": "data/processed/xsmb_prizes_2026-11-06.csv",
+  "test_start_year": 2022,
+  "test_end_year": 2026,
+  "training_target_window_calendar_days": 365,
+  "minimum_training_draws": 300,
+  "refit_schedules": ["annual", "monthly"],
+  "top_k": 3,
+  "ranker_objective": {
+    "name": "smooth_top3_occurrence_sum",
+    "soft_selection_temperature": 1.0,
+    "hessian_floor": 0.001
+  },
+  "model_parameters": {
+    "n_estimators": 100,
+    "learning_rate": 0.03,
+    "num_leaves": 7,
+    "min_child_samples": 200,
+    "reg_lambda": 20.0,
+    "random_state": 42,
+    "n_jobs": 1,
+    "verbosity": -1,
+    "deterministic": true,
+    "force_col_wise": true
+  },
+  "identity_diagnostic": "For each ranker fit, report number_id gain share and inference Top-3 overlap after rotating candidate IDs by one within each draw. This is sensitivity, not causal attribution.",
+  "tie_policy": "Descending score, ascending ending number",
+  "stake_per_number_vnd": 27000,
+  "gross_payout_per_occurrence_vnd": 99000,
+  "paired_uncertainty": {
+    "block_length_observed_draws": 14,
+    "resamples": 4000,
+    "confidence": 0.95,
+    "seed": 10637
+  },
+  "training_rule": "At each January 1 or monthly first, fit both objectives on identical complete 100-number groups with target dates in the preceding 365 calendar days and strictly before the refit boundary. Freeze the model until the next scheduled refit. Evaluate all arms and daily 90-day frequency on identical eligible target dates. Do not tune after examining test results."
+}
