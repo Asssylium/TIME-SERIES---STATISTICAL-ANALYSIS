@@ -374,8 +374,7 @@ def _factored_model_payload(
             history_start = origin - pd.Timedelta(days=89)
             mask = (dates >= history_start) & (dates <= origin)
             window_draws = int(mask.sum())
-            raw_counts = counts[mask].sum(axis=0).astype(float)
-            scores = raw_counts * (27.0 / raw_counts.sum())
+            scores = counts[mask].sum(axis=0).astype(float)
         selected = rank_top_k_ascending_tiebreak(scores, k=3)
         result: dict[str, Any] = {
             "target_date": target.strftime("%Y-%m-%d"),
@@ -399,7 +398,7 @@ def _factored_model_payload(
     if not results:
         raise ValueError("No eligible target dates in the requested range.")
     parameters = (
-        {"window_calendar_days": 90, "score_unit": "expected_occurrences"}
+        {"window_calendar_days": 90, "score_unit": "historical_occurrences"}
         if model_id == "plain_frequency_90d" else {
             "window_calendar_days": 365, "grouping": "pooled", "alpha": 5000.0,
             "uniformity_pvalue_threshold": FACTORED_EB_CONFIG.uniformity_pvalue_threshold,

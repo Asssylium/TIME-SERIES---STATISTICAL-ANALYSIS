@@ -91,8 +91,8 @@ class ApiPrizeSourceTests(unittest.TestCase):
                     self.assertEqual(result["data_through_date"], "2026-04-15")
                     scores = np.asarray(result["all_100_scores"])
                     self.assertEqual(scores.shape, (100,))
-                    self.assertAlmostEqual(scores.sum(), 27.0)
                     if model == "factored_eb":
+                        self.assertAlmostEqual(scores.sum(), 27.0)
                         eb_forecast = FactoredEBPredictor(FactoredEBConfig(
                             grouping="pooled", window_calendar_days=365, alpha=5000.0,
                         )).predict_for_origin(dates, tens, units, tiers, target)
@@ -101,9 +101,13 @@ class ApiPrizeSourceTests(unittest.TestCase):
                         self.assertAlmostEqual(result["uniformity_pvalue"], eb_forecast.uniformity_pvalue)
                     else:
                         history = counts[(dates >= target - pd.Timedelta(days=90)) & (dates < target)].sum(axis=0)
-                        expected = history * (27.0 / history.sum())
+                        expected = history
+                        self.assertEqual(result["model_parameters"]["score_unit"], "historical_occurrences")
+                        self.assertEqual(scores.sum(), 27 * result["window_observed_draws"])
                     np.testing.assert_allclose(scores, expected)
                     self.assertEqual(len(result["forecasts"][model]), 3)
+                    for pick in result["forecasts"][model]:
+                        self.assertEqual(pick["score"], scores[int(pick["number"])])
                     self.assertEqual(result["analytics"]["models"], [])
 
     def test_new_models_query_historical_range_and_skip_missing_draws(self):
