@@ -90,6 +90,21 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(money["receipts"], 5_346_000)
         self.assertEqual(money["profit"], 5_292_000)
 
+    def test_issued_frequency_90d_uses_counts_and_ascending_ties(self) -> None:
+        raw = self.raw.copy()
+        raw.loc[:, NUMBER_COLUMNS] = 0
+        raw["07"] = 14
+        raw["08"] = 13
+        with patch("src.data_loader.urlopen", return_value=io.BytesIO(raw.to_csv(index=False).encode())), \
+                redirect_stdout(io.StringIO()):
+            result = run_pipeline(test_days=2, n_splits=2)
+        self.assertEqual(list(result.forecasts), ["plain_frequency_90d"])
+        self.assertEqual([number for number, _ in result.forecasts["plain_frequency_90d"]],
+                         ["07", "08", "00"])
+        self.assertEqual([score for _, score in result.forecasts["plain_frequency_90d"]],
+                         [14.0 * 65, 13.0 * 65, 0.0])
+        self.assertEqual(result.payouts["plain_frequency_90d"].summary["occurrences"], 54)
+
     def test_regularized_pipeline_uses_count_features_without_target_leakage(self) -> None:
         payload = self.raw.to_csv(index=False).encode()
         output = io.StringIO()
@@ -236,7 +251,7 @@ class PipelineTests(unittest.TestCase):
     def test_cli_defaults_and_options(self) -> None:
         with patch("main.run_pipeline") as run:
             self.assertEqual(main([]), 0)
-            self.assertEqual(run.call_args.kwargs["model"], "lightgbm")
+            self.assertEqual(run.call_args.kwargs["model"], "plain_frequency_90d")
             self.assertEqual(run.call_args.kwargs["top_k"], 3)
             self.assertIsNone(run.call_args.kwargs["forecast_date"])
             self.assertEqual(main(["--model", "both", "--test-days", "10", "--inspect"]), 0)

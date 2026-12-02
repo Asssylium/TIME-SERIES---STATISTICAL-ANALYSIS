@@ -5,16 +5,16 @@ const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
 const labels = {
   baseline: 'Frequency baseline', lightgbm: 'Boosted trees',
   regularized: 'Regularized presence', poisson: 'Poisson count',
-  poisson_prize_90d: 'Poisson Prize 90d', ensemble: 'Ensemble',
-  plain_frequency_90d: 'Plain Frequency 90d', factored_eb: 'Factored EB',
+  poisson_prize_90d: 'Poisson Prize 90d comparison', ensemble: 'Ensemble',
+  plain_frequency_90d: 'Issued Top-3 · Frequency 90d', factored_eb: 'Factored EB',
 };
 const descriptions = {
   baseline: 'Ranks numbers by trailing frequency.',
   lightgbm: 'A boosted presence estimate for the next date.',
   regularized: 'A regularized presence model for comparison.',
   poisson: 'Repeat-inclusive expected occurrence count.',
-  poisson_prize_90d: 'Prize-level LightGBM Poisson model trained on a rolling 90-day window.',
-  plain_frequency_90d: 'Trailing 90-calendar-day ending counts, scaled to 27 expected occurrences.',
+  poisson_prize_90d: 'Comparison: prize-level LightGBM Poisson model trained on a rolling 90-day window.',
+  plain_frequency_90d: 'Issued Top-3: trailing 90-calendar-day occurrence counts, ties by ascending ending.',
   factored_eb: 'Frozen pooled digit model: 365 calendar days and alpha 5000.',
   ensemble: 'A blended view across available model scores.',
 };
@@ -35,7 +35,7 @@ for (const id of ['model', 'setupModel']) {
   if (select && !select.querySelector('option[value="poisson_prize_90d"]')) {
     const option = document.createElement('option');
     option.value = 'poisson_prize_90d';
-    option.textContent = 'Poisson Prize 90d';
+    option.textContent = 'Poisson Prize 90d comparison';
     select.insertBefore(option, select.querySelector('option[value="all"]'));
   }
 }
@@ -1012,7 +1012,8 @@ $('setupTarget').addEventListener('input', () => { $('setupTargetEnd').min = $('
   syncRangeControls();
 }));
 $('reset').addEventListener('click', () => {
-  $('model').value = 'poisson_prize_90d';
+  $('model').value = 'plain_frequency_90d';
+  $('setupModel').value = 'plain_frequency_90d';
   $('topk').value = '3';
   $('days').value = '90';
   $('targetEnd').value = '';

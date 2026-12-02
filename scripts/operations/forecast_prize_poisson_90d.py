@@ -1,4 +1,4 @@
-"""Forecast the next XSMB draw with the rolling 90-day Prize Poisson model."""
+"""Run the rolling 90-day Prize Poisson comparison forecast."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def main() -> int:
     scores = model.predict_scores(inference).droplevel(0)
     top = scores.sort_values(ascending=False, kind="stable").head(args.top_k)
 
-    print(f"Poisson Prize 90d — forecast for {target:%Y-%m-%d} (data through {latest:%Y-%m-%d})")
+    print(f"Poisson Prize 90d comparison — forecast for {target:%Y-%m-%d} (data through {latest:%Y-%m-%d})")
     for rank, (number, score) in enumerate(top.items(), start=1):
         print(f"{rank}. {number}: expected count {score:.6f}")
     return 0

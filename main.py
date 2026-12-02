@@ -1,7 +1,7 @@
 """Run the XSMB load -> features -> temporal holdout -> forecast pipeline.
 
 Examples:
-    python main.py
+    python main.py  # issued Top-3: 90-day frequency
     python main.py --model both --test-days 90 --top-k 3
     python main.py --model all --top-k 3
     python main.py --model poisson --top-k 3
@@ -54,7 +54,7 @@ class PipelineResult:
 def run_pipeline(
     url: str = DEFAULT_XSMB_URL,
     *,
-    model: str = "lightgbm",
+    model: str = "plain_frequency_90d",
     top_k: int = 3,
     test_days: int = 90,
     n_splits: int = 5,
@@ -83,8 +83,9 @@ def run_pipeline(
     The Poisson model estimates expected repeat-inclusive occurrence counts
     from normalized count features.
     Payout reports count every actual occurrence at 27,000/99,000 VND.
-    Baseline
-    forecasts are 30-day frequency counts and are explicitly labeled as such.
+    The issued plain_frequency_90d forecast uses exact 90-calendar-day
+    occurrence counts with ascending-ending ties. The older baseline mode
+    remains a separate 30-day frequency comparison.
     By default the final forecast date is last observed date + 1, not the
     machine's date. forecast_date accepts YYYY-MM-DD and cuts off all outcomes
     on or after that date before creating features or labels. If one or more
@@ -92,8 +93,8 @@ def run_pipeline(
     used and the gap remains unobserved. Test metrics cover earlier days; they
     do not evaluate the requested forecast day's result.
     """
-    if model not in {"baseline", "lightgbm", "regularized", "poisson", "both", "all"}:
-        raise ValueError("model must be baseline, lightgbm, regularized, poisson, both, or all.")
+    if model not in {"plain_frequency_90d", "baseline", "lightgbm", "regularized", "poisson", "both", "all"}:
+        raise ValueError("model must be plain_frequency_90d, baseline, lightgbm, regularized, poisson, both, or all.")
     for name, value in {
         "top_k": top_k, "test_days": test_days, "n_splits": n_splits,
         "gap": gap, "n_jobs": n_jobs,
@@ -207,14 +208,15 @@ def run_pipeline(
     print("[4/5] Fitting models and evaluating the held-out test dates...", flush=True)
     for name in names:
         print(f"\nModel: {name}", flush=True)
-        if name == "baseline":
-            baseline = BaselinePredictor(window=30)
+        if name in {"baseline", "plain_frequency_90d"}:
+            window = 90 if name == "plain_frequency_90d" else 30
+            baseline = BaselinePredictor(window=window)
             predictions: list[TopK] = []
             for date in test_dates:
                 # Refit only the baseline's observed rolling window at each
                 # forecast origin; neither tomorrow nor later draws are visible.
                 history = frequency.loc[
-                    (frequency.index > date - pd.Timedelta(days=30))
+                    (frequency.index > date - pd.Timedelta(days=window))
                     & (frequency.index <= date)
                 ]
                 predictions.append(baseline.train_predict(history, top_k=top_k))
@@ -271,9 +273,10 @@ def run_pipeline(
     )
     print(f"\n[5/5] Fitting forecast models for {prediction_date:%Y-%m-%d}...", flush=True)
     for name in names:
-        if name == "baseline":
-            forecasts[name] = BaselinePredictor().train_predict(frequency, top_k=top_k)
-            score_label = "30-day count"
+        if name in {"baseline", "plain_frequency_90d"}:
+            window = 90 if name == "plain_frequency_90d" else 30
+            forecasts[name] = BaselinePredictor(window=window).train_predict(frequency, top_k=top_k)
+            score_label = f"{window}-day count"
             display_scores = [f"{score:.0f}" for _, score in forecasts[name]]
         else:
             model_dataset = (
@@ -319,8 +322,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Parse CLI arguments and return an exit code without hiding failures."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--url", default=DEFAULT_XSMB_URL, help="CSV URL (defaults to the XSMB source).")
-    parser.add_argument("--model", choices=["baseline", "lightgbm", "regularized", "poisson", "both", "all"], default="lightgbm",
-                        help="'poisson' ranks expected repeat-inclusive counts; 'all' runs baseline, LightGBM, regularized, and Poisson.")
+    parser.add_argument("--model", choices=["plain_frequency_90d", "baseline", "lightgbm", "regularized", "poisson", "both", "all"], default="plain_frequency_90d",
+                        help="The default issues Top-3 by 90-day frequency; 'poisson' is a separate count-model comparison.")
     parser.add_argument("--top-k", type=int, default=3)
     parser.add_argument("--forecast-date", default=None, metavar="YYYY-MM-DD",
                         help="Forecast this calendar day using only earlier draws; requires its preceding day's result. Default: last observed day + 1.")

@@ -2,6 +2,7 @@
 
 import unittest
 from unittest.mock import patch
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -43,6 +44,38 @@ class ApiPrizeSourceTests(unittest.TestCase):
         self.assertEqual(len(result["forecasts"]["poisson_prize_90d"]), 3)
         self.assertEqual(result["analytics"]["schema_version"], "1.0")
         self.assertEqual(result["analytics"]["models"], [])
+
+    def test_api_default_issues_plain_frequency_90d_top3(self):
+        with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source):
+            response = api.app.test_client().post("/api/forecast", json={"source": "live"})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        result = response.get_json()
+        self.assertEqual(result["model"], "plain_frequency_90d")
+        self.assertEqual(result["top_k"], 3)
+        self.assertEqual(result["data_through_date"], "2026-04-15")
+        history = self.frequency.loc[self.frequency.index >= pd.Timestamp("2026-01-16")].sum(axis=0)
+        expected = np.argsort(-history.to_numpy(), kind="stable")[:3]
+        self.assertEqual([item["number"] for item in result["forecasts"]["plain_frequency_90d"]],
+                         [f"{number:02d}" for number in expected])
+
+    def test_issued_frequency_matches_retained_daily_benchmark(self):
+        root = Path(__file__).resolve().parents[1]
+        source = root / "data/processed/xsmb_prizes_2026-11-06.csv"
+        raw = XSMBDataLoader(url=source.resolve().as_uri()).load_data()
+        reference = pd.read_csv(root / "reports/research/frequency90_change_point_2022_2026/daily.csv")
+        expected = reference.loc[
+            reference.strategy.eq("frequency_90d") & reference.date.between("2026-10-01", "2026-10-31")
+        ].set_index("date")
+        with patch.object(api, "_load_raw", return_value=raw):
+            response = api.app.test_client().post("/api/forecast", json={
+                "source": "live", "target_date": "2026-10-01", "target_end_date": "2026-10-31",
+            })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        results = response.get_json()["results"]
+        self.assertEqual(len(results), len(expected))
+        for item in results:
+            self.assertEqual(" ".join(pick["number"] for pick in item["forecasts"]["plain_frequency_90d"]),
+                             expected.loc[item["target_date"], "picks"])
 
     def test_new_models_use_frozen_scores_and_causal_history(self):
         prizes = normalize_prizes(self.raw)

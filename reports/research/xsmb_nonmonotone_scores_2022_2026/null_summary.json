@@ -1,0 +1,25 @@
+{
+  "observed_paid_by_window": {
+    "7": 1457,
+    "14": 1410,
+    "30": 1467,
+    "60": 1443,
+    "90": 1503,
+    "180": 1413,
+    "365": 1433
+  },
+  "observed_fixed_90d_paid_occurrences": 1503,
+  "null_fixed_90d_mean_paid_occurrences": 1428.124,
+  "null_fixed_90d_p95_paid_occurrences": 1484.0,
+  "null_fixed_90d_at_least_observed": 4,
+  "empirical_fixed_90d_tail_probability": 0.00998003992015968,
+  "observed_best_window_days": 90,
+  "observed_best_paid_occurrences": 1503,
+  "null_best_mean_paid_occurrences": 1466.51,
+  "null_best_median_paid_occurrences": 1465.0,
+  "null_best_p95_paid_occurrences": 1508.0,
+  "null_best_max_paid_occurrences": 1533,
+  "null_best_at_least_observed": 41,
+  "empirical_best_window_tail_probability": 0.08383233532934131,
+  "permutations": 500
+}

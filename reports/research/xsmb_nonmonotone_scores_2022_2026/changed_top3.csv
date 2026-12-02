@@ -1,0 +1,16 @@
+year,strategy,eligible_draws,changed_top3_sets,minimum_tier_training_transitions
+2022,frequency_90d,360,0,355
+2022,lag1_count,360,360,355
+2022,tier_digit_transition,360,360,355
+2023,frequency_90d,360,0,355
+2023,lag1_count,360,360,355
+2023,tier_digit_transition,360,360,355
+2024,frequency_90d,361,0,360
+2024,lag1_count,361,361,360
+2024,tier_digit_transition,361,361,360
+2025,frequency_90d,360,0,355
+2025,lag1_count,360,360,355
+2025,tier_digit_transition,360,360,355
+2026,frequency_90d,304,0,360
+2026,lag1_count,304,304,360
+2026,tier_digit_transition,304,304,360

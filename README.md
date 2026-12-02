@@ -94,9 +94,16 @@ An experimental alternative that uses normalized count-based features and regula
 
 Fits a Poisson LightGBM regressor to next-day occurrence counts, including repeats. Its ranked scores estimate expected occurrence counts, not appearance probabilities. It uses normalized count features and is available alongside the other models in the common command.
 
+### Issued Top-3: 90-day frequency
+
+Count every occurrence of each two-digit ending in the 90 calendar days before
+the target, rank descending, and break equal counts by ascending ending. The
+issued forecast always selects three distinct endings. No target-date draw
+enters its score. The browser, API default, and `python main.py` use this rule.
+
 ### Poisson Prize 90d
 
-The separate [Prize Poisson forecast](scripts/operations/forecast_prize_poisson_90d.py) adds features from all 27 ordered prize positions and fits on the latest 90 **calendar days of target labels** available before the forecast date. This is the model named `poisson_prize_90d` in the API; it is not `main.py --model poisson`.
+The separate [Prize Poisson comparison forecast](scripts/operations/forecast_prize_poisson_90d.py) adds features from all 27 ordered prize positions and fits on the latest 90 **calendar days of target labels** available before the forecast date. This is the model named `poisson_prize_90d` in the API; it is not `main.py --model poisson`.
 
 ## Model and calculation details
 
@@ -104,7 +111,7 @@ The separate [Prize Poisson forecast](scripts/operations/forecast_prize_poisson_
 
 **Inputs available at forecast time.** The 15 count-history inputs include candidate identity, current count and presence, gap since its last appearance, observed-day coverage, 7/14/30/60-calendar-day occurrence rates, and a historical co-occurrence summary. A rolling rate divides total occurrences by **observed** days in its window. The Prize model adds candidate tens and units digits plus seven features for each ordered prize position: its current two-digit ending, exact/tens/units matches, matching leading digits, prior-calendar-day match, and trailing 30-day match rate. Missing draw dates are not filled. Every input for a target date `D` comes from draws dated no later than `D - 1`; the target itself is excluded. The [feature builders](src/) define the exact columns.
 
-**Fit and rank.** For target date `D`, Prize Poisson fits a LightGBM Poisson regressor to labeled target dates in `[D - 90 days, D - 1 day]`, retaining all 100 candidate rows for each available labeled date. Thus 90 days means up to 90 independent draw dates, roughly 9,000 dependent candidate rows, not 9,000 independent draws. Default settings are 100 trees, learning rate 0.03, seven leaves, at least 200 rows per leaf, L2 penalty 20, seed 42, and one CPU worker; `number_id` is categorical. It predicts a nonnegative raw score `r_n` for each ending, then reports `s_n = 27 * r_n / sum(r_00 ... r_99)`. The scale makes the daily scores total 27 but cannot change their ranking. Select the three largest `s_n`; ties retain ascending ending order. These scores are not calibrated probabilities of a hit or validated betting odds. See [prize_models.py](src/prize_models.py) and the [forecast command](scripts/operations/forecast_prize_poisson_90d.py).
+**Poisson comparison fit and rank.** For target date `D`, Prize Poisson fits a LightGBM Poisson regressor to labeled target dates in `[D - 90 days, D - 1 day]`, retaining all 100 candidate rows for each available labeled date. Thus 90 days means up to 90 independent draw dates, roughly 9,000 dependent candidate rows, not 9,000 independent draws. Its model settings are 100 trees, learning rate 0.03, seven leaves, at least 200 rows per leaf, L2 penalty 20, seed 42, and one CPU worker; `number_id` is categorical. It predicts a nonnegative raw score `r_n` for each ending, then reports `s_n = 27 * r_n / sum(r_00 ... r_99)`. The scale makes the daily scores total 27 but cannot change their ranking. Select the three largest `s_n`; ties retain ascending ending order. These scores are not calibrated probabilities of a hit or validated betting odds. See [prize_models.py](src/prize_models.py) and the [comparison command](scripts/operations/forecast_prize_poisson_90d.py).
 
 **Scoring and assumed cash flow.** For chosen set `S_D` of three distinct endings, `paid_occurrences_D = sum(n in S_D) Y(D,n)` and `hit_D = 1(paid_occurrences_D > 0)`. Daily stake is `3 * 27,000 = 81,000 VND`; gross receipts are `99,000 * paid_occurrences_D`; profit is receipts minus stake; aggregate ROI is `sum(profit) / sum(stake)`. There is no separate stake refund. One matched occurrence produces **18,000 VND profit** at Top-3; two occurrences produce 117,000 VND profit. For identical dates, Top-K, and payout, higher ROI is equivalent to more paid occurrences. A different real payout or settlement rule changes the result.
 
@@ -225,9 +232,17 @@ version `1.0`. Its `models[].series[]` rows use stable names for `date`, `hits`,
 `cumulative_roi`, and `drawdown`. Rates are decimal ratios and currency values
 are VND.
 
+The issued Top-3 is **90-calendar-day occurrence frequency**, with repeated
+prizes counted and equal counts broken by ascending two-digit ending. The
+browser, `POST /api/forecast` without a model, and `python main.py` default to
+this rule. Poisson Prize 90d remains an explicit comparison model. The
+[same-date ranking report](reports/research/selective_xsmb_top3_2022_2026/report.md)
+records 1,503 versus 1,438 paid occurrences on 1,745 dates through 5 November
+2026. This is retrospective evidence, not a prospective profit guarantee.
+
 The browser's Chart page has two explicitly separated Top-3 views. **Confirmed
 forecasts** is the default prospective journal. After a single unresolved
-Poisson Prize 90d forecast is run, checking **Confirm this Top-3 forecast** asks
+90-day frequency forecast is run, checking **Confirm this Top-3 forecast** asks
 the API to verify that the target draw is still absent and then timestamps the
 three numbers. The immutable confirmation record is stored in browser
 `localStorage`. On later visits, `POST /api/confirmed/settle` compares only those
@@ -361,7 +376,7 @@ py -m scripts.research.analyze_repeat_strategies --selection-cache work\reports\
 The research report compares Poisson, binary presence ranking, trailing 90-day frequency, and Poisson selections that exclude numbers chosen in the preceding one or three calendar days. It selects by hit rate on 2025 and reports 2026 only as a previously reviewed stress test; it does not change `main.py` or establish future profitability.
 
 ```powershell
-# Evaluate the default LightGBM model and forecast the next date available in the data
+# Issue the default 90-day frequency Top-3 for the next date available in the data
 py main.py
 
 # Compare baseline and LightGBM on a 90-day chronological holdout
@@ -380,7 +395,7 @@ py main.py --model baseline --url 'https://example.com/draws.csv'
 py main.py --help
 ```
 
-Available `--model` values are `baseline`, `lightgbm`, `regularized`, `poisson`, `both` (baseline + LightGBM), and `all` (baseline and all three machine-learning models). Other useful options include `--n-splits`, `--gap`, `--n-estimators`, `--n-jobs`, `--timeout`, and `--inspect`.
+Available `--model` values are `plain_frequency_90d` (default), `baseline` (older 30-day count rule), `lightgbm`, `regularized`, `poisson`, `both` (30-day baseline + LightGBM), and `all` (30-day baseline and all three machine-learning models). Poisson Prize 90d is a separate comparison in [forecast_prize_poisson_90d.py](scripts/operations/forecast_prize_poisson_90d.py). Other useful options include `--n-splits`, `--gap`, `--n-estimators`, `--n-jobs`, `--timeout`, and `--inspect`.
 
 ### Paper journal: daily run times
 

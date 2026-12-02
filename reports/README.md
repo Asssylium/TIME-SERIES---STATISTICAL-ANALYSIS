@@ -10,6 +10,14 @@ Thư mục này chỉ giữ các kết quả đã được chọn để tham kh�
 
 ## Nghiên cứu được giữ lại
 
+- **Mốc xếp hạng Top-3:** tần suất 90 ngày, giữ cách phá hòa ưu tiên số nhỏ, đạt **1.503 lượt trúng, +7.452.000 VND, ROI +5,27%** trên cùng 1.745 ngày từ 2022 đến 05/11/2026. Poisson Prize 90d đạt 1.438 lượt và ROI +0,72%; không dùng nó làm ứng viên vượt mốc này.
+- [So sánh chọn lọc với Poisson Prize và các xếp hạng tần suất](./research/selective_xsmb_top3_2022_2026/report.md)
+- [Điểm lag-1, chuyển tiếp chữ số theo giải và kiểm định đảo ngày theo cửa sổ](./research/xsmb_nonmonotone_scores_2022_2026/report.md)
+- [Kiểm định tự tương quan số lần xuất hiện theo độ trễ](./research/xsmb_serial_dependence_2022_2026/report.md): tổng sáu độ trễ giai đoạn 2022–2026 có xác suất đuôi 0,587 dưới 500 lần đảo nguyên kỳ quay trong từng năm; dừng nghiên cứu thêm mô hình đếm gộp.
+- [Chọn K theo lợi nhuận từ các năm trước](./research/frequency90_topk_walkforward_2022_2026/report.md) · [Kiểm tra đóng góp từng hạng](./research/frequency90_marginal_rank_walkforward_2022_2026/report.md)
+- [Bỏ phiếu trực tuyến](./research/online_xsmb_top3_ensemble_2022_2026/report.md) · [Ranker trực tiếp](./research/xsmb_direct_top3_ranker_2022_2026/report.md) · [Mục tiêu và lịch huấn luyện](./research/xsmb_objective_refit_2022_2026/report.md) · [Loại mã số khỏi ranker](./research/xsmb_ranker_identity_ablation_2022_2026/report.md)
+- [Co rút theo hàng chục/hàng đơn vị](./research/xsmb_tens_units_shrinkage_2022_2026/report.md) · [Phá hòa tần suất](./research/frequency90_shrunk_tiebreak_2022_2026/report.md) · [Thích ứng điểm đổi chế độ](./research/frequency90_change_point_2022_2026/report.md)
+- Các báo cáo xếp hạng trên dùng snapshot **06/11/2026** và dừng tại **05/11/2026**. Hai kiểm toán dưới đây dùng snapshot **29/11/2026**; chúng không cùng kỳ dữ liệu.
 - [Kiểm toán tín hiệu dự báo XSMB 2005–2026](./research/stable_signal_2005_2026/report.md)
 - [Đối chiếu nguồn độc lập XSMB và lệch chữ số năm 2024](./research/xsmb_independent_archive_audit/report.md)
 

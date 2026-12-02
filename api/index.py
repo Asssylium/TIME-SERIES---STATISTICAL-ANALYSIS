@@ -47,8 +47,9 @@ PRIZE_POISSON_HISTORY_DAYS = 90
 PRIZE_POISSON_N_ESTIMATORS = 100
 FACTORED_EB_CONFIG = FactoredEBConfig(grouping="pooled", window_calendar_days=365, alpha=5000.0)
 FACTORED_MODELS = ("plain_frequency_90d", "factored_eb")
-CONFIRMED_MODEL = "poisson_prize_90d"
-CONFIRMABLE_MODELS = (CONFIRMED_MODEL, *FACTORED_MODELS)
+ISSUED_MODEL = "plain_frequency_90d"
+LEGACY_CONFIRMED_MODEL = "poisson_prize_90d"
+CONFIRMABLE_MODELS = (LEGACY_CONFIRMED_MODEL, *FACTORED_MODELS)
 CONFIRMED_TOP_K = 3
 MAX_CONFIRMED_FORECASTS = 366
 
@@ -165,7 +166,7 @@ def _validated_confirmation(value: Any) -> dict[str, Any]:
     if version not in (1, 2):
         raise ValueError("Unsupported confirmed forecast record version.")
     model_id = value.get("model_id")
-    if value.get("source") != "live" or model_id not in CONFIRMABLE_MODELS or (version == 1 and model_id != CONFIRMED_MODEL):
+    if value.get("source") != "live" or model_id not in CONFIRMABLE_MODELS or (version == 1 and model_id != LEGACY_CONFIRMED_MODEL):
         raise ValueError("Unsupported confirmed forecast model or source.")
     if value.get("top_k") != CONFIRMED_TOP_K:
         raise ValueError("Confirmed forecast research is fixed to Top-3.")
@@ -638,7 +639,7 @@ def settle_confirmed_forecasts() -> Any:
 def forecast() -> Any:
     body = request.get_json(silent=True) or {}
     source_id = str(body.get("source", "live"))
-    model = str(body.get("model", "baseline"))
+    model = str(body.get("model", ISSUED_MODEL))
     try:
         top_k = int(body.get("top_k", 3))
         test_days = int(body.get("test_days", 90))

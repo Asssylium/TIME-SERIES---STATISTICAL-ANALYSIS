@@ -1,0 +1,31 @@
+{
+  "protocol_version": 1,
+  "source": "data/processed/xsmb_prizes_2026-11-06.csv",
+  "reference_daily": "reports/research/frequency90_change_point_2022_2026/daily.csv",
+  "test_start_year": 2022,
+  "test_end_year": 2026,
+  "top_k": 3,
+  "baseline": "Exact paid occurrence frequency in the preceding 90 calendar days, descending count with ascending-ending ties",
+  "lag1": "Exact paid occurrence count for each ending in the previous observed draw only, descending count with ascending-ending ties",
+  "digit_transition": {
+    "training_window_calendar_days": 365,
+    "uniform_prior_transitions_per_conditioning_digit": 200,
+    "minimum_training_transitions_per_tier": 200,
+    "description": "For each of the eight prize tiers, pair each ordered slot's tens and units digits with the same slot on the previous calendar draw. Estimate separate conditional 10-by-10 tens and units transition matrices from transition target dates in the previous 365 calendar days, strictly before forecast target. Every conditioning-digit row receives 200 pseudo-transitions spread uniformly across next digits. For each slot of the immediately previous draw, multiply its shrunken tens and units next-digit probabilities to score each ending; sum the 27 slot-level probabilities. No pooled ending counts enter this score. Stable descending-score ties favor ascending ending. Require at least 200 historical transitions in each tier."
+  },
+  "date_shuffle_null": {
+    "windows_calendar_days": [7, 14, 30, 60, 90, 180, 365],
+    "permutations": 500,
+    "seed": 10637,
+    "shuffle_rule": "Independently shuffle whole 27-prize draws among observed date slots within each calendar year, preserving every draw's prize multiplicities, tier structure, annual marginal distribution, observed dates, and missing-date pattern. Recompute each window's rankings and payout against the shuffled target draw on the identical 1745 test dates. For each permutation retain the best paid-occurrence total across the seven windows. Compare the observed best-window total to that null distribution with an add-one empirical tail probability. The null is a randomization diagnostic, not a deployable forecast."
+  },
+  "stake_per_number_vnd": 27000,
+  "gross_payout_per_occurrence_vnd": 99000,
+  "paired_uncertainty": {
+    "block_length_observed_draws": 14,
+    "resamples": 4000,
+    "confidence": 0.95,
+    "seed": 10637
+  },
+  "decision_rule": "All scores and the 90-day benchmark use identical eligible target dates from 2022 through 2026-11-05 and exactly three paid endings. Compare lag1 and digit transition with fixed 90-day frequency by paid occurrences, profit, ROI, and drawdown; report yearly results and changed Top-3 sets. Do not change K, abstain, tune after replay, or alter production. The date-shuffle null selects its own best window in every permutation and is reported separately from the two alternative scores."
+}

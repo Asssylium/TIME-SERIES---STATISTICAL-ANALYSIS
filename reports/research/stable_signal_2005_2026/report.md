@@ -23,7 +23,7 @@ H1/H2 use 2,000 null replicates with one random digit rotation shared across all
 | H3 within-width slot heterogeneity | 0.005321 | 0.6187 | 1.0000 |
 | H4 slot-bias era persistence | -0.000269 | 0.6977 | 1.0000 |
 
-No test meets familywise 5%. An earlier descriptive audit found a strong **2024 units-digit** imbalance, especially among four-digit prizes, which did not persist in 2025; see its [annual frequencies](../../../work/reports/factored_eb_benchmark/data_and_skew_audit.md). That anomaly deserves independent archive verification, but selecting 2024 after inspection does not establish a stable signal.
+No test meets familywise 5%. An earlier descriptive audit found a strong **2024 units-digit** imbalance, especially among four-digit prizes, which did not persist in 2025; see its [annual frequencies](../../../work/reports/factored_eb_benchmark/data_and_skew_audit.md). The subsequent [independent archive check](../xsmb_independent_archive_audit/report.md) found exact agreement for every observed 2024 draw. Selecting 2024 after inspection still does not establish a stable signal.
 
 ## Year-by-year walk-forward distribution forecasts
 

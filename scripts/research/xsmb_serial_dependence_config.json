@@ -1,0 +1,19 @@
+{
+  "protocol_version": 1,
+  "source": "data/processed/xsmb_prizes_2026-11-06.csv",
+  "reference_daily": "reports/research/frequency90_change_point_2022_2026/daily.csv",
+  "training_period": "2005-10-01 through 2021-12-31 observed draws",
+  "evaluation_period": "2022-01-01 through 2026-11-05 observed draws",
+  "lag_unit": "observed draws within the same calendar year; no lag pair crosses a year boundary",
+  "lags": [1, 7, 14, 30, 60, 90],
+  "autocorrelation": "For each calendar year and ending, subtract that year's mean count. At each lag, pool within-year ordered pairs, calculate Pearson correlation separately for each of 100 endings, then average those 100 correlations. The lag sum is the unweighted sum of the six averages.",
+  "shuffle": "Use 500 whole-draw within-calendar-year permutations with NumPy default_rng seed 10637. Generate permutations for all years in chronological order, exactly as in xsmb_nonmonotone_scores.py, preserving each year's 27-prize draw histograms and observed date slots. Compute pre-2022 and 2022-2026 statistics on their separate shuffled periods.",
+  "permutations": 500,
+  "seed": 10637,
+  "tail_rule": "Two-sided add-one permutation tail: compare absolute distance of observed statistic from its 500-shuffle mean with absolute distances of all 500 shuffled statistics from that same mean. Report each lag and their sum. Individual-lag p-values are descriptive.",
+  "gate": "Only the unweighted six-lag sum on 2022-2026 is the prespecified decision gate. Continue to a Top-3 payout comparison only if its two-sided add-one tail probability is at most 0.05. Otherwise stop pooled-count work. No lag or direction is selected from later-period outcomes.",
+  "conditional_score": "If the gate passes, set each lag weight equal to its pre-2022 observed autocorrelation minus its pre-2022 shuffle mean, divided by the sum of absolute such differences. Score each ending on target D by the signed weighted sum of its counts exactly 1, 7, 14, 30, 60, and 90 observed draws before D. Select Top-3 descending, ascending-ending ties. Use no target or later draw. Compare against fixed 90-calendar-day frequency on exactly the 1745 existing eligible dates with 27000 VND stake per ending and 99000 VND gross per paid occurrence. No abstention or production change.",
+  "top_k": 3,
+  "stake_per_ending_vnd": 27000,
+  "gross_per_occurrence_vnd": 99000
+}
