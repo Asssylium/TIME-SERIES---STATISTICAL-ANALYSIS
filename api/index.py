@@ -95,6 +95,14 @@ def _source_url(source_id: str) -> str:
     return source["location"]
 
 
+def _source_cache_revision(source_id: str, revision: str | None) -> str | None:
+    """Include the local file version so edits invalidate cached source data."""
+    if source_id != "local":
+        return revision
+    stat = LOCAL_PRIZE_CSV.stat()
+    return f"{revision or ''}:{LOCAL_PRIZE_CSV.resolve()}:{stat.st_mtime_ns}:{stat.st_size}"
+
+
 @lru_cache(maxsize=8)
 def _load_matrices(
     source_id: str, source_revision: str | None = None,
@@ -114,6 +122,7 @@ def _load_raw(source_id: str, source_revision: str | None = None) -> pd.DataFram
 def _source_item(source_id: str, source_revision: str | None = None) -> dict[str, Any]:
     """Return validated source metadata using the requested cache revision."""
     source = _source_catalog()[source_id]
+    source_revision = _source_cache_revision(source_id, source_revision)
     item: dict[str, Any] = {key: source[key] for key in ("id", "label", "kind")}
     if source_id == "local":
         normalize_prizes(_load_raw(source_id, source_revision))
@@ -352,7 +361,7 @@ def _factored_model_payload(
     """Query fixed, causal 90-day frequency or Factored EB forecasts."""
     if top_k != 3:
         raise ValueError("Plain Frequency 90d and Factored EB are fixed to Top-3.")
-    prizes = normalize_prizes(_load_raw(source_id, source_revision))
+    prizes = normalize_prizes(_load_raw(source_id, _source_cache_revision(source_id, source_revision)))
     dates, tens, units, counts, tiers = extract_slot_digits_and_counts(prizes.reset_index())
     latest = dates[-1]
     start = pd.Timestamp(target_date) if target_date is not None else latest + pd.Timedelta(days=1)
@@ -486,7 +495,7 @@ def _prize_poisson_90d_payload(
     target_end_date: str | None = None, source_revision: str | None = None,
 ) -> dict[str, Any]:
     """Forecast one date or an inclusive range with independent walk-forward refits."""
-    raw = _load_raw(source_id, source_revision)
+    raw = _load_raw(source_id, _source_cache_revision(source_id, source_revision))
     prizes = normalize_prizes(raw)
     latest = prizes.index[-1]
     start = pd.Timestamp(target_date) if target_date is not None else latest + pd.Timedelta(days=1)

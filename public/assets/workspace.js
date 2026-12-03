@@ -106,6 +106,10 @@ function confirmedForDate(targetDate, modelId) {
 
 function updateSource(item) {
   if (!item) return;
+  if (item.id !== selectedSourceId) {
+    latestAssumptionAnalytics = null;
+    latestConfirmedPayload = null;
+  }
   selectedSourceId = item.id;
   $('source').value = item.id;
   $('setupSource').value = item.id;
@@ -153,7 +157,7 @@ function fillSources() {
 }
 
 async function loadSources() {
-  const response = await fetch('/api/sources');
+  const response = await fetch('/api/sources', { cache: 'no-store' });
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || 'Unable to load data sources.');
   sourceData = payload.sources || [];
@@ -1019,7 +1023,7 @@ function downloadAnalyticsCsv() {
 
 document.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => {
   setPage(button.dataset.view);
-  if (button.dataset.view === 'analytics') syncAnalyticsMode({ refresh: true }).catch((error) => {
+  if (button.dataset.view === 'analytics') loadSources().then(() => syncAnalyticsMode()).catch((error) => {
     $('analyticsStatus').textContent = error.message;
     $('analyticsStatus').classList.add('error');
   });
@@ -1030,6 +1034,13 @@ $('setupTarget').addEventListener('input', () => { $('setupTargetEnd').min = $('
 ['source', 'setupSource', 'analyticsSource'].forEach((id) => $(id).addEventListener('change', (event) => {
   const source = sourceData.find((item) => item.id === event.target.value);
   if (source) updateSource(source);
+  if (id === 'analyticsSource') {
+    loadSources().then(() => syncAnalyticsMode()).catch((error) => {
+      $('analyticsStatus').textContent = error.message;
+      $('analyticsStatus').classList.add('error');
+    });
+    return;
+  }
   if (currentAnalyticsMode() === 'confirmed') refreshConfirmedAnalytics({ quiet: true }).catch(() => {});
 }));
 ['model', 'setupModel'].forEach((id) => $(id).addEventListener('change', (event) => {

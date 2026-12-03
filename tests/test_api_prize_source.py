@@ -213,6 +213,24 @@ class ApiPrizeSourceTests(unittest.TestCase):
                 self.assertEqual(rejected.status_code, 400)
                 self.assertIn("Invalid prize value", rejected.get_json()["error"])
 
+    def test_local_file_append_updates_chart_cutoff_without_explicit_refresh(self):
+        with TemporaryDirectory() as directory:
+            local_file = Path(directory) / "xsmb.csv"
+            self.raw.iloc[:-1].to_csv(local_file, index=False)
+            with patch.object(api, "LOCAL_PRIZE_CSV", local_file):
+                client = api.app.test_client()
+                before = client.get("/api/sources").get_json()["sources"][1]
+                self.assertEqual(before["last_date"], "2026-04-14")
+                self.raw.to_csv(local_file, index=False)
+                after = client.get("/api/sources").get_json()["sources"][1]
+                self.assertEqual(after["last_date"], "2026-04-15")
+                chart = client.post("/api/forecast", json={
+                    "source": "local", "model": "plain_frequency_90d", "top_k": 3,
+                    "target_date": "2026-04-15",
+                })
+                self.assertEqual(chart.status_code, 200, chart.get_json())
+                self.assertEqual(chart.get_json()["target_date"], "2026-04-15")
+
     def test_local_confirmation_settles_only_against_local_source(self):
         with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source):
             client = api.app.test_client()
