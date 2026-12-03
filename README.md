@@ -197,8 +197,10 @@ Open `http://localhost:8000`. Press Ctrl+C in the terminal to stop the server.
 The project uses a serverless Flask API and a browser dashboard. The Vercel entry point is
 `api/index.py`. The API and dashboard offer the validated GitHub prize feed and
 the editable [local prize CSV](data/raw/xsmb_local.csv). The local file has the
-same `date` plus 27 ordered prize columns as the GitHub feed. It was copied
-through 2026-12-01. To add a completed draw, append one `YYYY-MM-DD` row with
+same `date` plus 27 ordered prize columns as the GitHub feed. The initial copy
+ended on 2026-12-01; the 2026-12-02 row was cross-checked against
+[TT Xổ Số](https://ttxs.vn/xsmb/02-12-2026/) and
+[HPSC](https://hpsc.com.vn/xsmb-2-12-2026.html). To add a completed draw, append one `YYYY-MM-DD` row with
 all 27 actual prize values, then select **Local editable prize CSV** and click
 **Refresh selected source**. Invalid or incomplete rows are rejected. Locally,
 the file is read from disk; on Vercel, it is a bundled snapshot that changes
