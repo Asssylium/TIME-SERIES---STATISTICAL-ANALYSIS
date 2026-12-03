@@ -109,6 +109,7 @@ function updateSource(item) {
   selectedSourceId = item.id;
   $('source').value = item.id;
   $('setupSource').value = item.id;
+  $('analyticsSource').value = item.id;
   const target = item.next_date || '';
   $('overviewSource').textContent = item.last_date ? `${item.label} · through ${item.last_date}` : item.label;
   $('sourceHint').textContent = item.last_date
@@ -137,7 +138,10 @@ function fillSources() {
   const options = sourceData.map((source) => `<option value="${esc(source.id)}">${esc(source.label)}${source.last_date ? ` · through ${esc(source.last_date)}` : ''}</option>`).join('');
   $('source').innerHTML = options;
   $('setupSource').innerHTML = options;
-  const chosen = selectedSource() || sourceData[0];
+  $('analyticsSource').innerHTML = options;
+  const chosen = (selectedSource()?.last_date && selectedSource())
+    || sourceData.find((source) => source.last_date)
+    || selectedSource() || sourceData[0];
   if (chosen) {
     $('source').value = chosen.id;
     $('setupSource').value = chosen.id;
@@ -145,6 +149,7 @@ function fillSources() {
   }
   $('source').disabled = false;
   $('setupSource').disabled = false;
+  $('analyticsSource').disabled = false;
 }
 
 async function loadSources() {
@@ -152,8 +157,8 @@ async function loadSources() {
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || 'Unable to load data sources.');
   sourceData = payload.sources || [];
-  if (!sourceData.some((source) => source.id === 'live')) {
-    throw new Error('The API did not expose the GitHub data feed.');
+  if (!sourceData.some((source) => source.last_date)) {
+    throw new Error('No validated data source is available.');
   }
   fillSources();
   $('status').textContent = 'Ready to forecast.';
@@ -166,7 +171,7 @@ async function loadSources() {
   }
 }
 
-async function refreshGithubSource() {
+async function refreshSelectedSource() {
   const button = $('refreshSource');
   const originalText = button.textContent;
   $('status').classList.remove('error');
@@ -710,7 +715,7 @@ function setAnalyticsModeLabels(mode) {
     : 'Charts assume a Top-3 forecast was used on every settled draw date in the selected historical period.';
   $('analyticsPanelTitle').textContent = confirmed ? 'Confirmed forecast journal' : 'Assumption configuration';
   $('analyticsPanelDescription').textContent = confirmed
-    ? 'Refresh the live source to settle saved confirmations whose real draw is now available.'
+    ? 'Refresh the selected source to settle saved confirmations whose real draw is now available.'
     : 'Run a historical walk-forward backtest with the same Top-3 rule on every eligible date.';
   $('analyticsModeBadge').textContent = confirmed ? 'User checked · Top-3' : 'Every draw date · Top-3';
   $('analyticsResultsTitle').textContent = confirmed ? 'Confirmed results' : 'Assumption results';
@@ -919,7 +924,7 @@ function renderConfirmedAnalytics(payload) {
   const modelCards = $('analyticsSummary').innerHTML;
   $('analyticsSummary').innerHTML = `<article class="analytics-summary-card"><div class="label">Confirmed entries</div><div class="value">${analytics.confirmed_count}</div><div class="muted">${analytics.retrospective_count || 0} retrospective</div></article><article class="analytics-summary-card"><div class="label">Settled</div><div class="value">${analytics.settled_count}</div><div class="muted">Included in hit rate and ROI</div></article><article class="analytics-summary-card"><div class="label">Pending</div><div class="value">${analytics.pending_count}</div><div class="muted">No stake or result yet</div></article>${modelCards}`;
   if (!(analytics.models || []).length) {
-    $('analyticsTable').innerHTML = '<div class="empty"><strong>No settled confirmed dates</strong><p>Pending confirmations will be scored after the live source contains their draw.</p></div>';
+    $('analyticsTable').innerHTML = '<div class="empty"><strong>No settled confirmed dates</strong><p>Pending confirmations will be scored after the selected source contains their draw.</p></div>';
   }
   $('analyticsPeriodLabel').textContent = analytics.period?.start_date
     ? `${analytics.period.start_date} to ${analytics.period.end_date}` : 'No settled dates';
@@ -1022,7 +1027,7 @@ document.querySelectorAll('[data-view]').forEach((button) => button.addEventList
 document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => setPage(button.dataset.go)));
 $('target').addEventListener('input', () => { $('targetEnd').min = $('target').value; });
 $('setupTarget').addEventListener('input', () => { $('setupTargetEnd').min = $('setupTarget').value; });
-['source', 'setupSource'].forEach((id) => $(id).addEventListener('change', (event) => {
+['source', 'setupSource', 'analyticsSource'].forEach((id) => $(id).addEventListener('change', (event) => {
   const source = sourceData.find((item) => item.id === event.target.value);
   if (source) updateSource(source);
   if (currentAnalyticsMode() === 'confirmed') refreshConfirmedAnalytics({ quiet: true }).catch(() => {});
@@ -1055,7 +1060,7 @@ $('removeSelectedConfirmations').addEventListener('click', () => removeConfirmat
 $('removeAllConfirmations').addEventListener('click', () => removeConfirmations(true));
 $('downloadAnalytics').addEventListener('click', downloadAnalyticsCsv);
 $('refreshSource').addEventListener('click', () => {
-  refreshGithubSource().catch(() => {});
+  refreshSelectedSource().catch(() => {});
 });
 syncRangeControls();
 

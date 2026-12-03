@@ -166,6 +166,28 @@ class ApiPrizeSourceTests(unittest.TestCase):
             self.assertEqual(refresh.status_code, 200, refresh.get_json())
             self.assertEqual(refresh.get_json()["source"]["id"], "local")
 
+    def test_local_chart_range_works_when_github_fetch_fails(self):
+        def load_with_github_failure(loader):
+            if loader.url == RAW_PRIZE_URL:
+                raise OSError("GitHub unavailable")
+            return self.load_source(loader)
+
+        with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=load_with_github_failure):
+            client = api.app.test_client()
+            sources = client.get("/api/sources")
+            self.assertEqual(sources.status_code, 200)
+            live, local = sources.get_json()["sources"]
+            self.assertIn("GitHub unavailable", live["error"])
+            self.assertEqual(local["next_date"], "2026-04-16")
+            chart = client.post("/api/forecast", json={
+                "source": "local", "model": "plain_frequency_90d", "top_k": 3,
+                "target_date": "2026-03-01", "target_end_date": "2026-03-30",
+            })
+            self.assertEqual(chart.status_code, 200, chart.get_json())
+            self.assertEqual(chart.get_json()["source"], "local")
+            self.assertEqual(chart.get_json()["result_count"], 30)
+            self.assertEqual(len(chart.get_json()["analytics"]["models"][0]["series"]), 30)
+
     def test_local_file_append_moves_forecast_cutoff_after_refresh(self):
         with TemporaryDirectory() as directory:
             local_file = Path(directory) / "xsmb.csv"

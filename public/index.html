@@ -44,8 +44,9 @@
             <div class="page-head-actions analytics-page-actions"><label class="chart-mode-switch" for="analyticsMode"><span>Chart basis</span><select id="analyticsMode"><option value="confirmed" selected>Confirmed forecasts</option><option value="assumption">Assume every draw date</option></select></label><button class="btn" id="downloadAnalytics" type="button" hidden>Download chart data</button></div>
           </div>
           <article class="panel analytics-controls">
-            <div class="panel-head"><div><h2 id="analyticsPanelTitle">Confirmed forecast journal</h2><p id="analyticsPanelDescription">Refresh the live source to settle saved confirmations whose real draw is now available.</p></div><span class="eyebrow" id="analyticsModeBadge">Top-3 only</span></div>
+            <div class="panel-head"><div><h2 id="analyticsPanelTitle">Confirmed forecast journal</h2><p id="analyticsPanelDescription">Refresh the selected source to settle saved confirmations whose real draw is now available.</p></div><span class="eyebrow" id="analyticsModeBadge">Top-3 only</span></div>
             <form id="analyticsForm">
+              <div class="field"><label for="analyticsSource">Chart data source</label><select id="analyticsSource" required disabled></select><div class="hint">Choose GitHub or the editable local prize CSV. Results use only the selected source.</div></div>
               <div id="confirmedAnalyticsControls"><div class="notice"><strong>Confirmed dates only</strong><br>Unconfirmed dates are excluded from these calculations. Pending confirmations appear below but enter hit-rate and ROI calculations only after settlement.</div></div>
               <div id="assumptionAnalyticsControls" hidden>
                 <div class="notice"><strong>Historical assumption</strong><br>Every settled draw date in the selected period is treated as an assumed Top-3 forecast. These results are a walk-forward backtest, not user-confirmed forecasts.</div>

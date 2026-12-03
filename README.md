@@ -233,6 +233,10 @@ that source, updates its date limits, and carries the returned
 `source_revision` into later forecasts so a warm instance cannot reuse its
 older cached data.
 
+Chart analysis has its own **Chart data source** selector. Both assumption
+charts and confirmed-result settlement use that source; the local CSV remains
+available when the GitHub fetch fails.
+
 Every settled forecast response includes an `analytics` object using schema
 version `1.0`. Its `models[].series[]` rows use stable names for `date`, `hits`,
 `paid_occurrences`, `stake`, `receipts`, `profit`, `roi`, `cumulative_profit`,
