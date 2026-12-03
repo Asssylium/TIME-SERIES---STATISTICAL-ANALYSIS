@@ -22,6 +22,7 @@ const chartColors = ['#315BE8', '#16A36A', '#E28A16', '#8B5CF6', '#D64A67'];
 const CONFIRMED_STORAGE_KEY = 'xsmb.confirmedTop3Forecasts.v1';
 let sourceData = [];
 let sourceRevision = null;
+let selectedSourceId = 'live';
 let runs = [];
 let latestPayload = null;
 let latestAnalytics = null;
@@ -69,9 +70,10 @@ function inclusiveDays(start, end) {
   return Math.floor((new Date(`${end}T00:00:00Z`) - new Date(`${start}T00:00:00Z`)) / 86400000) + 1;
 }
 function currentAnalyticsMode() { return $('analyticsMode')?.value || 'confirmed'; }
+function selectedSource() { return sourceData.find((source) => source.id === selectedSourceId); }
 
 function updateAnalyticsDates() {
-  const source = sourceData[0];
+  const source = selectedSource();
   if (!source?.last_date || !$('analyticsPeriod')) return;
   const period = $('analyticsPeriod').value;
   const length = period === 'custom' ? null : Number(period);
@@ -99,11 +101,14 @@ function storeConfirmedForecasts(records) {
 }
 
 function confirmedForDate(targetDate, modelId) {
-  return loadConfirmedForecasts().find((record) => record.target_date === targetDate && record.model_id === modelId);
+  return loadConfirmedForecasts().find((record) => record.source === selectedSourceId && record.target_date === targetDate && record.model_id === modelId);
 }
 
 function updateSource(item) {
   if (!item) return;
+  selectedSourceId = item.id;
+  $('source').value = item.id;
+  $('setupSource').value = item.id;
   const target = item.next_date || '';
   $('overviewSource').textContent = item.last_date ? `${item.label} · through ${item.last_date}` : item.label;
   $('sourceHint').textContent = item.last_date
@@ -116,15 +121,15 @@ function updateSource(item) {
   $('targetEnd').min = target;
   $('latestMetric').textContent = item.last_date || '--';
   $('latestDetail').textContent = item.days ? `${Number(item.days).toLocaleString()} observed days` : 'Source unavailable';
-  $('dataStatus').textContent = item.error || `${Number(item.days || 0).toLocaleString()} GitHub rows passed validation.`;
+  $('dataStatus').textContent = item.error || `${Number(item.days || 0).toLocaleString()} ${item.kind === 'local' ? 'local' : 'GitHub'} rows passed validation.`;
   $('readyStatus').textContent = target ? `Ready for target ${target}.` : 'Target date unavailable.';
   $('setupTarget').value = target;
   $('setupTarget').max = target;
   $('setupTargetEnd').value = '';
   $('setupTargetEnd').max = target;
   $('setupTargetEnd').min = target;
-  $('setupDataCheck').textContent = item.error || `${Number(item.days || 0).toLocaleString()} GitHub rows passed validation.`;
-  $('setupDateCheck').textContent = target ? `Next forecast date is ${target}.` : 'The GitHub feed is unavailable.';
+  $('setupDataCheck').textContent = item.error || `${Number(item.days || 0).toLocaleString()} ${item.kind === 'local' ? 'local' : 'GitHub'} rows passed validation.`;
+  $('setupDateCheck').textContent = target ? `Next forecast date is ${target}.` : 'The selected source is unavailable.';
   updateAnalyticsDates();
 }
 
@@ -132,20 +137,23 @@ function fillSources() {
   const options = sourceData.map((source) => `<option value="${esc(source.id)}">${esc(source.label)}${source.last_date ? ` · through ${esc(source.last_date)}` : ''}</option>`).join('');
   $('source').innerHTML = options;
   $('setupSource').innerHTML = options;
-  if (sourceData[0]) {
-    $('source').value = sourceData[0].id;
-    $('setupSource').value = sourceData[0].id;
-    updateSource(sourceData[0]);
+  const chosen = selectedSource() || sourceData[0];
+  if (chosen) {
+    $('source').value = chosen.id;
+    $('setupSource').value = chosen.id;
+    updateSource(chosen);
   }
+  $('source').disabled = false;
+  $('setupSource').disabled = false;
 }
 
 async function loadSources() {
   const response = await fetch('/api/sources');
   const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || 'Unable to load the GitHub source.');
+  if (!response.ok) throw new Error(payload.error || 'Unable to load data sources.');
   sourceData = payload.sources || [];
-  if (sourceData.length !== 1 || sourceData[0].id !== 'live') {
-    throw new Error('The API must expose exactly the live GitHub data feed.');
+  if (!sourceData.some((source) => source.id === 'live')) {
+    throw new Error('The API did not expose the GitHub data feed.');
   }
   fillSources();
   $('status').textContent = 'Ready to forecast.';
@@ -163,24 +171,27 @@ async function refreshGithubSource() {
   const originalText = button.textContent;
   $('status').classList.remove('error');
   button.disabled = true;
-  button.textContent = 'Pulling latest data...';
-  setConnection('Refreshing GitHub');
+  button.textContent = 'Refreshing source...';
+  setConnection('Refreshing source');
   try {
-    const response = await fetch('/api/sources/refresh', { method: 'POST' });
+    const response = await fetch('/api/sources/refresh', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: selectedSourceId }),
+    });
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || 'GitHub refresh failed.');
+    if (!response.ok) throw new Error(payload.error || 'Source refresh failed.');
     sourceRevision = payload.source_revision;
-    sourceData = [payload.source];
+    sourceData = sourceData.map((source) => source.id === payload.source.id ? payload.source : source);
     fillSources();
     const refresh = payload.refresh || {};
     const message = refresh.changed
       ? `Added ${Number(refresh.added_days || 0)} day${Number(refresh.added_days || 0) === 1 ? '' : 's'}; latest draw is ${refresh.current_last_date}.`
-      : `GitHub feed is already current through ${refresh.current_last_date}.`;
+      : `${payload.source.label} is current through ${refresh.current_last_date}.`;
     $('status').classList.remove('error');
     $('status').textContent = message;
     $('dataStatus').textContent = message;
     $('analyticsStatus').textContent = message;
-    setConnection('GitHub refreshed');
+    setConnection('Source refreshed');
     if (currentAnalyticsMode() === 'confirmed') {
       await refreshConfirmedAnalytics({ quiet: true }).catch((error) => {
         $('analyticsStatus').textContent = error.message;
@@ -219,7 +230,7 @@ function syncRangeControls() {
 function getBody() {
   const prize = isRangeModel();
   return {
-    source: 'live', model: $('model').value, top_k: Number($('topk').value),
+    source: selectedSourceId, model: $('model').value, top_k: Number($('topk').value),
     test_days: Number($('days').value), target_date: $('target').value || null,
     target_end_date: prize ? ($('targetEnd').value || null) : null,
     source_revision: sourceRevision,
@@ -259,12 +270,12 @@ function confirmationEligibility(payload) {
 async function confirmLatestForecast(payload) {
   const predictions = payload.forecasts[payload.model];
   const response = await postJson('/api/confirmed/confirm', {
-    source: 'live', model_id: payload.model, top_k: 3,
+    source: selectedSourceId, model_id: payload.model, top_k: 3,
     target_date: payload.target_date, data_through_date: payload.data_through_date,
     numbers: predictions.map((entry) => entry.number),
   });
   const records = loadConfirmedForecasts();
-  if (records.some((record) => record.target_date === response.record.target_date && record.model_id === response.record.model_id)) {
+  if (records.some((record) => record.source === response.record.source && record.target_date === response.record.target_date && record.model_id === response.record.model_id)) {
     throw new Error('This model already has a confirmation for this target date.');
   }
   records.push(response.record);
@@ -290,7 +301,7 @@ function renderForecastConfirmation(payload) {
   const record = existing || {
     numbers: (payload.forecasts?.[payload.model] || []).map((entry) => entry.number),
   };
-  const retrospective = existing ? existing.confirmation_kind === 'retrospective' : Boolean(sourceData[0]?.last_date && payload.target_date <= sourceData[0].last_date);
+  const retrospective = existing ? existing.confirmation_kind === 'retrospective' : Boolean(selectedSource()?.last_date && payload.target_date <= selectedSource().last_date);
   const settled = existing && latestConfirmedPayload?.records?.find((row) => row.confirmation_id === existing.confirmation_id && row.status === 'settled');
   const outcome = settled
     ? `Actual matches: ${settled.matching_numbers.length ? settled.matching_numbers.map((item) => `${item.number}x${item.count}`).join(', ') : 'none'}. ${settled.hits} hit numbers, ${settled.paid_occurrences} paid occurrences, ${formatMoney(settled.receipts)} receipts, ${formatMoney(settled.profit)} profit (${(settled.profit / settled.stake * 100).toFixed(1)}% ROI).`
@@ -439,7 +450,7 @@ async function runForecast(body, statusId = 'status') {
     const numbers = items.length === 1
       ? Object.values(items[0].forecasts || {}).flat().map((item) => item.number).join(', ')
       : `${items.length} daily forecasts`;
-    runs.unshift({ date: new Date().toLocaleString(), model: payload.model, target, numbers, source: 'Live GitHub feed' });
+    runs.unshift({ date: new Date().toLocaleString(), model: payload.model, target, numbers, source: selectedSource()?.label || selectedSourceId });
     runs = runs.slice(0, 20);
     renderResults(payload);
     renderComparison(payload);
@@ -474,7 +485,7 @@ function renderResults(payload) {
     $('resultCards').innerHTML = `<div class="result-grid">${cards || '<div class="empty"><strong>No forecast rows returned</strong></div>'}</div>`;
   }
   const targetText = isRange ? `${payload.target_start_date} to ${payload.target_end_date}` : (payload.target_date || '--');
-  const cutoffText = isRange ? 'latest completed draw before each target' : (payload.data_through_date || payload.training_end_date || sourceData[0]?.last_date || 'source cutoff');
+  const cutoffText = isRange ? 'latest completed draw before each target' : (payload.data_through_date || payload.training_end_date || selectedSource()?.last_date || 'source cutoff');
   $('resultMeta').textContent = `Target${isRange ? 's' : ''}: ${targetText} / Forecast cutoff: ${cutoffText} / ${payload.test_days || 30}-day window`;
   $('runId').textContent = `#XS-${new Date().toISOString().slice(2, 10).replaceAll('-', '')}-${String(runs.length).padStart(3, '0')}`;
   $('interpretation').innerHTML = `<div class="interpret-row"><span>Forecast cutoff</span><strong>${esc(cutoffText)}</strong></div><div class="interpret-row"><span>Training window</span><strong>${esc(payload.test_days || 30)} days</strong></div><div class="interpret-row"><span>Target dates</span><strong>${items.length}</strong></div><div class="interpret-row"><span>Ranking size</span><strong>${esc(payload.top_k || $('topk').value)}</strong></div>`;
@@ -492,7 +503,7 @@ function renderComparison(payload) {
     $('comparisonTable').innerHTML = '<div class="empty"><strong>No comparison rows yet</strong><p>Use the all-models option on Forecast setup.</p></div>';
     return;
   }
-  $('compareAlert').textContent = 'All models use the same GitHub source cutoff, dates, and ranking size.';
+  $('compareAlert').textContent = 'All models use the same selected source cutoff, dates, and ranking size.';
   $('agreementBars').innerHTML = rows.map(([name, item]) => `<div class="bar-row"><span>${esc(labels[name] || name)}</span><span class="bar-track"><span class="bar-fill" style="width:${Math.max(4, Math.min(100, Number(item.hit_rate_at_k || 0) * 100))}%"></span></span><strong class="bar-value">${(Number(item.hit_rate_at_k || 0) * 100).toFixed(0)}%</strong></div>`).join('');
   $('dailyBars').innerHTML = rows.map(([name, item]) => `<div class="perf-row"><strong>${esc(labels[name] || name)}</strong><span>${Number(item.mean_hits || 0).toFixed(2)} mean hits/day</span><b>${(Number(item.precision_at_k || 0) * 100).toFixed(1)}%</b></div>`).join('');
   $('comparisonTable').innerHTML = `<table><thead><tr><th>Model</th><th>Hit rate</th><th>Precision@K</th><th>Mean hits/day</th><th>ROI</th></tr></thead><tbody>${rows.map(([name, item]) => `<tr><td><strong>${esc(labels[name] || name)}</strong></td><td>${(Number(item.hit_rate_at_k || 0) * 100).toFixed(1)}%</td><td>${(Number(item.precision_at_k || 0) * 100).toFixed(1)}%</td><td>${Number(item.mean_hits || 0).toFixed(2)}</td><td>${(Number(payload.payouts?.[name]?.roi || 0) * 100).toFixed(1)}%</td></tr>`).join('')}</tbody></table>`;
@@ -748,8 +759,8 @@ async function runAssumptionAnalytics() {
   if (!start || !end || start > end) throw new Error('Choose a valid start and end date.');
   const days = inclusiveDays(start, end);
   if (days < 30 || days > 366) throw new Error('Assumption chart ranges must contain 30 to 366 calendar days.');
-  const source = sourceData[0];
-  if (source?.first_date && start < source.first_date) throw new Error(`The GitHub feed starts on ${source.first_date}.`);
+  const source = selectedSource();
+  if (source?.first_date && start < source.first_date) throw new Error(`The selected source starts on ${source.first_date}.`);
   if (source?.last_date && end > source.last_date) throw new Error(`Settled chart data ends on ${source.last_date}.`);
   if (topK !== 3) throw new Error('Assumption research is fixed to Top-3.');
   status.classList.remove('error');
@@ -764,14 +775,14 @@ async function runAssumptionAnalytics() {
       let payload;
       if (['poisson_prize_90d', 'plain_frequency_90d', 'factored_eb'].includes(model)) {
         payload = await fetchModelRange({
-          source: 'live', model, top_k: 3, test_days: 90,
+          source: selectedSourceId, model, top_k: 3, test_days: 90,
           target_date: start, target_end_date: end, source_revision: sourceRevision,
         }, (batch, total) => {
           status.textContent = `Running ${labels[model]} · batch ${batch} of ${total}...`;
         });
       } else {
         payload = await postForecast({
-          source: 'live', model, top_k: 3, test_days: days,
+          source: selectedSourceId, model, top_k: 3, test_days: days,
           target_date: addDays(end, 1), target_end_date: null,
           source_revision: sourceRevision,
         });
@@ -789,7 +800,7 @@ async function runAssumptionAnalytics() {
     renderAssumptionAnalytics(analytics);
     runs.unshift({
       date: new Date().toLocaleString(), model: 'analytics', target: `${start} to ${end}`,
-      numbers: `${selectedModels.length} Top-3 assumption chart`, source: 'Live GitHub feed',
+      numbers: `${selectedModels.length} Top-3 assumption chart`, source: source?.label || selectedSourceId,
     });
     runs = runs.slice(0, 20);
     renderHistory();
@@ -922,7 +933,7 @@ function renderConfirmedAnalytics(payload) {
 async function refreshConfirmedAnalytics({ quiet = false } = {}) {
   const status = $('analyticsStatus');
   const button = $('runAnalytics');
-  const forecasts = loadConfirmedForecasts();
+  const forecasts = loadConfirmedForecasts().filter((record) => record.source === selectedSourceId);
   const active = currentAnalyticsMode() === 'confirmed';
   if (active) status.classList.remove('error');
   if (!forecasts.length) {
@@ -935,9 +946,9 @@ async function refreshConfirmedAnalytics({ quiet = false } = {}) {
   }
   if (active && button) button.disabled = true;
   if (active && !quiet) setConnection('Settling confirmations');
-  if (active) status.textContent = 'Checking confirmed forecasts against the live draw...';
+  if (active) status.textContent = 'Checking confirmed forecasts against the selected source...';
   try {
-    const payload = await postJson('/api/confirmed/settle', { source: 'live', forecasts });
+    const payload = await postJson('/api/confirmed/settle', { source: selectedSourceId, forecasts });
     latestConfirmedPayload = payload;
     if (currentAnalyticsMode() === 'confirmed') {
       renderConfirmedAnalytics(payload);
@@ -1011,6 +1022,11 @@ document.querySelectorAll('[data-view]').forEach((button) => button.addEventList
 document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => setPage(button.dataset.go)));
 $('target').addEventListener('input', () => { $('targetEnd').min = $('target').value; });
 $('setupTarget').addEventListener('input', () => { $('setupTargetEnd').min = $('setupTarget').value; });
+['source', 'setupSource'].forEach((id) => $(id).addEventListener('change', (event) => {
+  const source = sourceData.find((item) => item.id === event.target.value);
+  if (source) updateSource(source);
+  if (currentAnalyticsMode() === 'confirmed') refreshConfirmedAnalytics({ quiet: true }).catch(() => {});
+}));
 ['model', 'setupModel'].forEach((id) => $(id).addEventListener('change', (event) => {
   syncRangeControls();
 }));
@@ -1021,7 +1037,7 @@ $('reset').addEventListener('click', () => {
   $('days').value = '90';
   $('targetEnd').value = '';
   syncRangeControls();
-  if (sourceData[0]) updateSource(sourceData[0]);
+  if (selectedSource()) updateSource(selectedSource());
   $('status').textContent = 'Form reset.';
 });
 $('historyFilter').addEventListener('change', renderHistory);

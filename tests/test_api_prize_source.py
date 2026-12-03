@@ -1,6 +1,7 @@
 """The live API source must retain ordered prizes for Prize Poisson."""
 
 import unittest
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from pathlib import Path
 
@@ -29,7 +30,7 @@ class ApiPrizeSourceTests(unittest.TestCase):
 
     def load_source(self, loader):
         # Reproduce the two real feed formats without network access.
-        if loader.url == RAW_PRIZE_URL:
+        if loader.url in (RAW_PRIZE_URL, api.LOCAL_PRIZE_CSV.resolve().as_uri()):
             return self.raw.copy()
         return self.frequency.reset_index()
 
@@ -132,7 +133,7 @@ class ApiPrizeSourceTests(unittest.TestCase):
                     bad = client.post("/api/forecast", json={**body, "target_date": "2026-04-12", "target_end_date": None})
                     self.assertEqual(bad.status_code, 400)
 
-    def test_sources_expose_only_the_live_github_feed(self):
+    def test_sources_expose_live_and_local_prize_feeds(self):
         with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source):
             response = api.app.test_client().get("/api/sources")
         self.assertEqual(response.status_code, 200)
@@ -144,7 +145,73 @@ class ApiPrizeSourceTests(unittest.TestCase):
             "last_date": "2026-04-15",
             "next_date": "2026-04-16",
             "days": 105,
+        }, {
+            "id": "local",
+            "label": "Local editable prize CSV",
+            "kind": "local",
+            "first_date": "2026-01-01",
+            "last_date": "2026-04-15",
+            "next_date": "2026-04-16",
+            "days": 105,
         }])
+
+    def test_local_source_forecasts_and_refreshes_without_live_data(self):
+        with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source):
+            client = api.app.test_client()
+            result = client.post("/api/forecast", json={"source": "local"})
+            self.assertEqual(result.status_code, 200, result.get_json())
+            self.assertEqual(result.get_json()["source"], "local")
+            self.assertEqual(result.get_json()["target_date"], "2026-04-16")
+            refresh = client.post("/api/sources/refresh", json={"source": "local"})
+            self.assertEqual(refresh.status_code, 200, refresh.get_json())
+            self.assertEqual(refresh.get_json()["source"]["id"], "local")
+
+    def test_local_file_append_moves_forecast_cutoff_after_refresh(self):
+        with TemporaryDirectory() as directory:
+            local_file = Path(directory) / "xsmb.csv"
+            self.raw.iloc[:-1].to_csv(local_file, index=False)
+            with patch.object(api, "LOCAL_PRIZE_CSV", local_file):
+                client = api.app.test_client()
+                before = client.get("/api/sources").get_json()["sources"][1]
+                self.assertEqual(before["last_date"], "2026-04-14")
+                self.raw.to_csv(local_file, index=False)
+                refreshed = client.post("/api/sources/refresh", json={"source": "local"})
+                self.assertEqual(refreshed.status_code, 200, refreshed.get_json())
+                revision = refreshed.get_json()["source_revision"]
+                self.assertEqual(refreshed.get_json()["source"]["next_date"], "2026-04-16")
+                forecast = client.post("/api/forecast", json={
+                    "source": "local", "source_revision": revision,
+                })
+                self.assertEqual(forecast.status_code, 200, forecast.get_json())
+                self.assertEqual(forecast.get_json()["target_date"], "2026-04-16")
+                malformed = self.raw.copy()
+                malformed.loc[104, "special"] = "not-a-prize"
+                malformed.to_csv(local_file, index=False)
+                rejected = client.post("/api/sources/refresh", json={"source": "local"})
+                self.assertEqual(rejected.status_code, 400)
+                self.assertIn("Invalid prize value", rejected.get_json()["error"])
+
+    def test_local_confirmation_settles_only_against_local_source(self):
+        with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source):
+            client = api.app.test_client()
+            confirmed = client.post("/api/confirmed/confirm", json={
+                "source": "local", "model_id": "plain_frequency_90d", "top_k": 3,
+                "target_date": "2026-04-15", "data_through_date": "2026-04-14",
+                "numbers": ["01", "02", "03"],
+            })
+            self.assertEqual(confirmed.status_code, 200, confirmed.get_json())
+            record = confirmed.get_json()["record"]
+            self.assertEqual(record["source"], "local")
+            settled = client.post("/api/confirmed/settle", json={
+                "source": "local", "forecasts": [record],
+            })
+            self.assertEqual(settled.status_code, 200, settled.get_json())
+            self.assertEqual(settled.get_json()["source"], "local")
+            self.assertEqual(settled.get_json()["records"][0]["status"], "settled")
+            wrong_source = client.post("/api/confirmed/settle", json={
+                "source": "live", "forecasts": [record],
+            })
+            self.assertEqual(wrong_source.status_code, 400)
 
     def test_source_refresh_pulls_and_validates_a_new_revision(self):
         with patch.object(

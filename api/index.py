@@ -40,6 +40,7 @@ from src.factored_eb_model import (  # noqa: E402
 from src.prize_features import RAW_PRIZE_URL, build_prize_feature_dataset, normalize_prizes  # noqa: E402
 from src.prize_models import PrizeLGBMPredictor  # noqa: E402
 
+LOCAL_PRIZE_CSV = ROOT / "data" / "raw" / "xsmb_local.csv"
 
 ALLOWED_MODELS = ("baseline", "lightgbm", "regularized", "poisson", "poisson_prize_90d", "plain_frequency_90d", "factored_eb", "both", "all")
 MAX_PRIZE_RANGE_DAYS = 31
@@ -77,14 +78,20 @@ def _source_catalog() -> dict[str, dict[str, str]]:
             # Ordered prizes support Prize Poisson and can also be aggregated
             # by XSMBDataLoader for the other models and source-health display.
             "location": RAW_PRIZE_URL,
-        }
+        },
+        "local": {
+            "id": "local",
+            "label": "Local editable prize CSV",
+            "kind": "local",
+            "location": LOCAL_PRIZE_CSV.resolve().as_uri(),
+        },
     }
 
 
 def _source_url(source_id: str) -> str:
     source = _source_catalog().get(source_id)
     if source is None:
-        raise ValueError("Only the live GitHub data feed is supported.")
+        raise ValueError("Unknown data source.")
     return source["location"]
 
 
@@ -108,6 +115,8 @@ def _source_item(source_id: str, source_revision: str | None = None) -> dict[str
     """Return validated source metadata using the requested cache revision."""
     source = _source_catalog()[source_id]
     item: dict[str, Any] = {key: source[key] for key in ("id", "label", "kind")}
+    if source_id == "local":
+        normalize_prizes(_load_raw(source_id, source_revision))
     frequency, _ = _load_matrices(source_id, source_revision)
     item["first_date"] = frequency.index[0].strftime("%Y-%m-%d")
     item["last_date"] = frequency.index[-1].strftime("%Y-%m-%d")
@@ -166,7 +175,8 @@ def _validated_confirmation(value: Any) -> dict[str, Any]:
     if version not in (1, 2):
         raise ValueError("Unsupported confirmed forecast record version.")
     model_id = value.get("model_id")
-    if value.get("source") != "live" or model_id not in CONFIRMABLE_MODELS or (version == 1 and model_id != LEGACY_CONFIRMED_MODEL):
+    source_id = value.get("source")
+    if source_id not in _source_catalog() or model_id not in CONFIRMABLE_MODELS or (version == 1 and (source_id != "live" or model_id != LEGACY_CONFIRMED_MODEL)):
         raise ValueError("Unsupported confirmed forecast model or source.")
     if value.get("top_k") != CONFIRMED_TOP_K:
         raise ValueError("Confirmed forecast research is fixed to Top-3.")
@@ -180,7 +190,7 @@ def _validated_confirmation(value: Any) -> dict[str, Any]:
         raise ValueError("confirmed_at_utc is invalid.")
     record = {
         "record_version": version,
-        "source": "live",
+        "source": source_id,
         "model_id": model_id,
         "target_date": target.strftime("%Y-%m-%d"),
         "data_through_date": cutoff.strftime("%Y-%m-%d"),
@@ -200,7 +210,7 @@ def _validated_confirmation(value: Any) -> dict[str, Any]:
 
 
 def _confirmed_analytics_payload(
-    records: list[dict[str, Any]], frequency: pd.DataFrame,
+    records: list[dict[str, Any]], frequency: pd.DataFrame, source_id: str = "live",
 ) -> dict[str, Any]:
     """Settle only explicit browser confirmations and build chart-compatible rows."""
     latest = frequency.index[-1]
@@ -272,7 +282,7 @@ def _confirmed_analytics_payload(
         ),
     })
     return {
-        "source": "live",
+        "source": source_id,
         "latest_draw_date": latest.strftime("%Y-%m-%d"),
         "records": status_rows,
         "analytics": analytics,
@@ -539,11 +549,15 @@ def sources() -> Any:
 
 @app.post("/api/sources/refresh")
 def refresh_source() -> Any:
-    """Pull, validate, and expose the latest GitHub feed revision."""
+    """Reload and validate the selected feed or editable local CSV."""
     try:
-        previous = _source_item("live")
+        body = request.get_json(silent=True) or {}
+        source_id = body.get("source", "live")
+        if source_id not in _source_catalog():
+            raise ValueError("Unknown data source.")
+        previous = _source_item(source_id)
         revision = datetime.now(timezone.utc).isoformat()
-        current = _source_item("live", revision)
+        current = _source_item(source_id, revision)
         return jsonify({
             "source": current,
             "source_revision": revision,
@@ -557,9 +571,11 @@ def refresh_source() -> Any:
                 ),
             },
         })
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     except Exception:
-        app.logger.exception("GitHub source refresh failed")
-        return jsonify({"error": "Could not refresh and validate the GitHub data feed."}), 502
+        app.logger.exception("Source refresh failed")
+        return jsonify({"error": "Could not refresh and validate the selected source."}), 502
 
 
 @app.post("/api/confirmed/confirm")
@@ -568,7 +584,8 @@ def confirm_forecast() -> Any:
     body = request.get_json(silent=True) or {}
     try:
         model_id = body.get("model_id")
-        if body.get("source", "live") != "live" or model_id not in CONFIRMABLE_MODELS:
+        source_id = body.get("source", "live")
+        if source_id not in _source_catalog() or model_id not in CONFIRMABLE_MODELS:
             raise ValueError("Unsupported confirmed forecast model or source.")
         if body.get("top_k") != CONFIRMED_TOP_K:
             raise ValueError("Confirmed forecast research is fixed to Top-3.")
@@ -577,16 +594,16 @@ def confirm_forecast() -> Any:
         numbers = _confirmed_numbers(body.get("numbers"))
 
         revision = datetime.now(timezone.utc).isoformat()
-        frequency, _ = _load_matrices("live", revision)
+        frequency, _ = _load_matrices(source_id, revision)
         latest = frequency.index[-1]
         if target > latest + pd.Timedelta(days=1) or cutoff not in frequency.index or target != cutoff + pd.Timedelta(days=1):
             raise ValueError("Confirmation requires an observed preceding draw and an eligible target date.")
         if target <= latest and target not in frequency.index:
-            raise ValueError("The target draw is missing from the live source.")
+            raise ValueError("The target draw is missing from the selected source.")
         kind = "retrospective" if target <= latest else "prospective"
         record = {
             "record_version": 2,
-            "source": "live",
+            "source": source_id,
             "model_id": model_id,
             "target_date": target.strftime("%Y-%m-%d"),
             "data_through_date": cutoff.strftime("%Y-%m-%d"),
@@ -603,7 +620,7 @@ def confirm_forecast() -> Any:
         return jsonify({"error": str(exc)}), 400
     except Exception:
         app.logger.exception("Forecast confirmation failed")
-        return jsonify({"error": "Could not confirm this forecast against the live source."}), 500
+        return jsonify({"error": "Could not confirm this forecast against the selected source."}), 500
 
 
 @app.post("/api/confirmed/settle")
@@ -612,8 +629,9 @@ def settle_confirmed_forecasts() -> Any:
     body = request.get_json(silent=True) or {}
     values = body.get("forecasts", [])
     try:
-        if body.get("source", "live") != "live":
-            raise ValueError("Only the live GitHub source is supported.")
+        source_id = body.get("source", "live")
+        if source_id not in _source_catalog():
+            raise ValueError("Unknown data source.")
         if not isinstance(values, list):
             raise ValueError("forecasts must be a list.")
         if len(values) > MAX_CONFIRMED_FORECASTS:
@@ -621,12 +639,14 @@ def settle_confirmed_forecasts() -> Any:
                 f"At most {MAX_CONFIRMED_FORECASTS} confirmed forecasts may be settled at once."
             )
         records = [_validated_confirmation(value) for value in values]
+        if any(record["source"] != source_id for record in records):
+            raise ValueError("Confirmed forecasts must match the selected source.")
         keys = [(record["model_id"], record["target_date"]) for record in records]
         if len(set(keys)) != len(keys):
             raise ValueError("Only one confirmed forecast is allowed per model and target date.")
         revision = datetime.now(timezone.utc).isoformat()
-        frequency, _ = _load_matrices("live", revision)
-        return jsonify(_json_safe(_confirmed_analytics_payload(records, frequency)))
+        frequency, _ = _load_matrices(source_id, revision)
+        return jsonify(_json_safe(_confirmed_analytics_payload(records, frequency, source_id)))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception:

@@ -195,9 +195,14 @@ Open `http://localhost:8000`. Press Ctrl+C in the terminal to stop the server.
 ### Vercel deployment
 
 The project uses a serverless Flask API and a browser dashboard. The Vercel entry point is
-`api/index.py`. The API and dashboard use the validated live GitHub prize feed
-as their only data source; local CSV snapshots remain research fixtures and are
-not bundled into the deployment.
+`api/index.py`. The API and dashboard offer the validated GitHub prize feed and
+the editable [local prize CSV](data/raw/xsmb_local.csv). The local file has the
+same `date` plus 27 ordered prize columns as the GitHub feed. It was copied
+through 2026-12-01. To add a completed draw, append one `YYYY-MM-DD` row with
+all 27 actual prize values, then select **Local editable prize CSV** and click
+**Refresh selected source**. Invalid or incomplete rows are rejected. Locally,
+the file is read from disk; on Vercel, it is a bundled snapshot that changes
+only after redeployment. No browser upload or server-side file editing is used.
 
 Install the Vercel CLI, link the repository once, and start a local Vercel
 environment:
@@ -220,11 +225,11 @@ The deployment uses `vercel.json` and exposes `/api/health`, `/api/sources`,
 `POST /api/forecast`, `POST /api/confirmed/confirm`, and `POST
 /api/confirmed/settle` for the browser UI or other clients.
 
-The dashboard's **Refresh GitHub data** action calls `POST
-/api/sources/refresh`. It pulls and validates a new source revision, updates all
-date limits, and carries the returned `source_revision` into later Prize
-Poisson requests so a warm serverless instance cannot reuse its older cached
-feed.
+The dashboard's **Refresh selected source** action calls `POST
+/api/sources/refresh` with the selected source ID. It reloads and validates
+that source, updates its date limits, and carries the returned
+`source_revision` into later forecasts so a warm instance cannot reuse its
+older cached data.
 
 Every settled forecast response includes an `analytics` object using schema
 version `1.0`. Its `models[].series[]` rows use stable names for `date`, `hits`,
