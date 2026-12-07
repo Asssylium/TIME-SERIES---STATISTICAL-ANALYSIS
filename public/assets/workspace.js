@@ -78,14 +78,24 @@ function updateAnalyticsDates() {
   if (!source?.last_date || !$('analyticsPeriod')) return;
   const period = $('analyticsPeriod').value;
   const length = period === 'custom' ? null : Number(period);
-  for (const id of ['analyticsStart', 'analyticsEnd']) {
-    $(id).min = source.first_date || '';
-    $(id).max = source.last_date;
-  }
+  $('analyticsStart').min = source.first_date || '';
+  $('analyticsStart').max = source.last_date;
   if (length) {
     $('analyticsEnd').value = source.last_date;
     $('analyticsStart').value = addDays(source.last_date, -(length - 1));
   }
+  updateAnalyticsEndLimits();
+}
+
+function updateAnalyticsEndLimits() {
+  const source = selectedSource();
+  const start = $('analyticsStart').value;
+  const sourceMax = source?.last_date || '';
+  $('analyticsEnd').min = start ? addDays(start, 1) : source?.first_date || '';
+  const rangeMax = start ? addDays(start, MAX_QUERY_RANGE_DAYS - 1) : sourceMax;
+  $('analyticsEnd').max = sourceMax && rangeMax
+    ? (sourceMax < rangeMax ? sourceMax : rangeMax)
+    : sourceMax || rangeMax;
 }
 
 function loadConfirmedForecasts() {
@@ -852,9 +862,12 @@ async function runAssumptionAnalytics() {
   const end = $('analyticsEnd').value;
   const topK = Number($('analyticsTopK').value);
   if (!selectedModels.length) throw new Error('Select at least one model.');
-  if (!start || !end || start > end) throw new Error('Choose a valid start and end date.');
+  if (!start || !end) throw new Error('Choose a start and end date.');
+  if (start >= end) throw new Error('End date must be after the start date.');
   const days = inclusiveDays(start, end);
-  if (days < 30 || days > 366) throw new Error('Assumption chart ranges must contain 30 to 366 calendar days.');
+  if (days > MAX_QUERY_RANGE_DAYS) {
+    throw new Error(`Assumption chart ranges may contain at most ${MAX_QUERY_RANGE_DAYS} calendar days.`);
+  }
   const source = selectedSource();
   if (source?.first_date && start < source.first_date) throw new Error(`The selected source starts on ${source.first_date}.`);
   if (source?.last_date && end > source.last_date) throw new Error(`Settled chart data ends on ${source.last_date}.`);
@@ -878,7 +891,7 @@ async function runAssumptionAnalytics() {
         });
       } else {
         payload = await postForecast({
-          source: selectedSourceId, model, top_k: 3, test_days: days,
+          source: selectedSourceId, model, top_k: 3, test_days: Math.max(30, days),
           target_date: addDays(end, 1), target_end_date: null,
           source_revision: sourceRevision,
         });
@@ -1151,6 +1164,7 @@ $('analyticsMode').addEventListener('change', () => {
   });
 });
 $('analyticsPeriod').addEventListener('change', updateAnalyticsDates);
+$('analyticsStart').addEventListener('input', updateAnalyticsEndLimits);
 $('analyticsModelFilter').addEventListener('change', (event) => {
   if (currentAnalyticsMode() === 'assumption') renderAnalyticsDailyTable(event.target.value);
 });
