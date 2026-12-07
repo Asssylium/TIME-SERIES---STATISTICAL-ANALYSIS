@@ -305,7 +305,8 @@ def _forecast_payload(result: Any, source_id: str, model: str, top_k: int, test_
     for model_result in analytics["models"]:
         forecasts_by_date = daily_forecasts[model_result["model_id"]]
         for row in model_result["series"]:
-            row["forecast_numbers"] = forecasts_by_date[row["date"]]
+            row["forecast_numbers"] = forecasts_by_date[row["date"]]["numbers"]
+            row["hit_numbers"] = forecasts_by_date[row["date"]]["hit_numbers"]
     return _json_safe(
         {
             "target_date": result.prediction_date.strftime("%Y-%m-%d"),
@@ -360,13 +361,15 @@ def _prize_range_analytics(
         {model_id: evaluation}, {model_id: payout},
     )
     forecasts_by_date = {
-        item["target_date"]: [
-            entry["number"] for entry in item["forecasts"][model_id]
-        ]
+        item["target_date"]: [entry["number"] for entry in item["forecasts"][model_id]]
         for item in settled
     }
     for row in analytics["models"][0]["series"]:
         row["forecast_numbers"] = forecasts_by_date[row["date"]]
+        row["hit_numbers"] = [
+            number for number in row["forecast_numbers"]
+            if frequency.at[pd.Timestamp(row["date"]), number] > 0
+        ]
     return analytics
 
 

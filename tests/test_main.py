@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from main import main, run_pipeline
-from src.data_loader import NUMBER_COLUMNS
+from src.data_loader import NUMBER_COLUMNS, XSMBDataLoader
 from src.count_features import build_count_feature_dataset
 from src.count_models import CountLGBMPredictor
 from src.features import build_feature_dataset
@@ -61,6 +61,7 @@ class PipelineTests(unittest.TestCase):
         for date, history in zip(result.test_feature_dates, baseline_histories[:-1]):
             self.assertEqual(history.index.max(), date)
             self.assertGreater(history.index.min(), date - pd.Timedelta(days=30))
+        frequency, _ = XSMBDataLoader().preprocess_and_build_matrices(self.raw)
         for name, evaluation in result.evaluations.items():
             self.assertEqual(evaluation.summary["n_days"], 5)
             self.assertEqual(evaluation.summary["k"], 3)
@@ -70,7 +71,11 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(len({number for number, _ in result.forecasts[name]}), 3)
             daily = result.daily_forecasts[name]
             self.assertEqual(list(daily), [date.strftime("%Y-%m-%d") for date in evaluation.per_day.index])
-            self.assertTrue(all(len(numbers) == 3 and len(set(numbers)) == 3 for numbers in daily.values()))
+            for date, daily_forecast in daily.items():
+                self.assertEqual(len(daily_forecast["numbers"]), 3)
+                self.assertEqual(len(set(daily_forecast["numbers"])), 3)
+                actual_numbers = set(frequency.loc[pd.Timestamp(date)].loc[lambda counts: counts > 0].index)
+                self.assertEqual(set(daily_forecast["hit_numbers"]), actual_numbers & set(daily_forecast["numbers"]))
         self.assertTrue(all(0 <= score <= 1 for _, score in result.forecasts["lightgbm"]))
         self.assertIn("30-day count", output.getvalue())
         self.assertIn("P(at least one appearance)", output.getvalue())

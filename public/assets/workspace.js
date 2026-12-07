@@ -784,7 +784,14 @@ function renderAnalyticsDailyTable(modelId) {
     $('analyticsDailyTable').innerHTML = '<div class="empty"><strong>No model data available</strong></div>';
     return;
   }
-  $('analyticsDailyTable').innerHTML = `<table><thead><tr><th>Date</th><th>Forecast Top-3</th><th>Hits</th><th>Paid occurrences</th><th>Stake</th><th>Receipts</th><th>Profit</th><th>Daily ROI</th><th>Cumulative ROI</th></tr></thead><tbody>${model.series.map((row) => `<tr><td><strong>${esc(row.date)}</strong></td><td class="assumption-picks">${(row.forecast_numbers || []).map((number) => `<span>${esc(number)}</span>`).join(' ') || '—'}</td><td>${row.hits}</td><td>${row.paid_occurrences}</td><td>${formatMoney(row.stake)}</td><td>${formatMoney(row.receipts)}</td><td class="${row.profit >= 0 ? 'profit-positive' : 'profit-negative'}">${formatMoney(row.profit)}</td><td>${(Number(row.roi) * 100).toFixed(1)}%</td><td>${(Number(row.cumulative_roi) * 100).toFixed(1)}%</td></tr>`).join('')}</tbody></table>`;
+  $('analyticsDailyTable').innerHTML = `<table><thead><tr><th>Date</th><th>Forecast Top-3</th><th>Hits</th><th>Paid occurrences</th><th>Stake</th><th>Receipts</th><th>Profit</th><th>Daily ROI</th><th>Cumulative ROI</th></tr></thead><tbody>${model.series.map((row) => {
+    const hitNumbers = new Set(row.hit_numbers || []);
+    const forecastNumbers = (row.forecast_numbers || []).map((number) => {
+      const hit = hitNumbers.has(number);
+      return `<span class="${hit ? 'assumption-pick-hit' : 'assumption-pick-miss'}" title="${hit ? 'Hit' : 'Miss'}" aria-label="${esc(number)}: ${hit ? 'hit' : 'miss'}">${esc(number)}</span>`;
+    }).join(' ');
+    return `<tr><td><strong>${esc(row.date)}</strong></td><td class="assumption-picks">${forecastNumbers || '—'}</td><td>${row.hits}</td><td>${row.paid_occurrences}</td><td>${formatMoney(row.stake)}</td><td>${formatMoney(row.receipts)}</td><td class="${row.profit >= 0 ? 'profit-positive' : 'profit-negative'}">${formatMoney(row.profit)}</td><td>${(Number(row.roi) * 100).toFixed(1)}%</td><td>${(Number(row.cumulative_roi) * 100).toFixed(1)}%</td></tr>`;
+  }).join('')}</tbody></table>`;
 }
 
 function renderAnalytics(analytics) {

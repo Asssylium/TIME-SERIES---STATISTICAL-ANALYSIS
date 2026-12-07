@@ -63,6 +63,7 @@ class ApiPrizeSourceTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         source = root / "data/processed/xsmb_prizes_2026-11-06.csv"
         raw = XSMBDataLoader(url=source.resolve().as_uri()).load_data()
+        frequency, _ = XSMBDataLoader().preprocess_and_build_matrices(raw)
         reference = pd.read_csv(root / "reports/research/frequency90_change_point_2022_2026/daily.csv")
         expected = reference.loc[
             reference.strategy.eq("frequency_90d") & reference.date.between("2026-10-01", "2026-10-31")
@@ -77,12 +78,15 @@ class ApiPrizeSourceTests(unittest.TestCase):
         for item in results:
             self.assertEqual(" ".join(pick["number"] for pick in item["forecasts"]["plain_frequency_90d"]),
                              expected.loc[item["target_date"], "picks"])
+        series = response.get_json()["analytics"]["models"][0]["series"]
         self.assertEqual(
-            {row["date"]: row["forecast_numbers"]
-             for row in response.get_json()["analytics"]["models"][0]["series"]},
+            {row["date"]: row["forecast_numbers"] for row in series},
             {item["target_date"]: [pick["number"] for pick in item["forecasts"]["plain_frequency_90d"]]
              for item in results},
         )
+        for row in series:
+            actual = set(frequency.loc[pd.Timestamp(row["date"])].loc[lambda counts: counts > 0].index)
+            self.assertEqual(set(row["hit_numbers"]), actual & set(row["forecast_numbers"]))
 
     def test_new_models_use_frozen_scores_and_causal_history(self):
         prizes = normalize_prizes(self.raw)
@@ -142,6 +146,9 @@ class ApiPrizeSourceTests(unittest.TestCase):
                         {item["target_date"]: [pick["number"] for pick in item["forecasts"][model]]
                          for item in result["results"]},
                     )
+                    for row in result["analytics"]["models"][0]["series"]:
+                        actual = set(self.frequency.loc[pd.Timestamp(row["date"])].loc[lambda counts: counts > 0].index)
+                        self.assertEqual(set(row["hit_numbers"]), actual & set(row["forecast_numbers"]))
                     bad = client.post("/api/forecast", json={**body, "target_date": "2026-04-12", "target_end_date": None})
                     self.assertEqual(bad.status_code, 400)
 
@@ -359,6 +366,9 @@ class ApiPrizeSourceTests(unittest.TestCase):
             [[pick["number"] for pick in item["forecasts"]["poisson_prize_90d"]]
              for item in result["results"]],
         )
+        for row in analytics["models"][0]["series"]:
+            actual = set(self.frequency.loc[pd.Timestamp(row["date"])].loc[lambda counts: counts > 0].index)
+            self.assertEqual(set(row["hit_numbers"]), actual & set(row["forecast_numbers"]))
         for target_text, (train, inference) in zip(
             ["2026-04-10", "2026-04-11", "2026-04-12"], calls, strict=True,
         ):
