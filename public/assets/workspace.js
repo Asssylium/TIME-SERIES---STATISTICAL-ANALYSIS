@@ -784,7 +784,7 @@ function renderAnalyticsDailyTable(modelId) {
     $('analyticsDailyTable').innerHTML = '<div class="empty"><strong>No model data available</strong></div>';
     return;
   }
-  $('analyticsDailyTable').innerHTML = `<table><thead><tr><th>Date</th><th>Hits</th><th>Paid occurrences</th><th>Stake</th><th>Receipts</th><th>Profit</th><th>Daily ROI</th><th>Cumulative ROI</th></tr></thead><tbody>${model.series.map((row) => `<tr><td><strong>${esc(row.date)}</strong></td><td>${row.hits}</td><td>${row.paid_occurrences}</td><td>${formatMoney(row.stake)}</td><td>${formatMoney(row.receipts)}</td><td class="${row.profit >= 0 ? 'profit-positive' : 'profit-negative'}">${formatMoney(row.profit)}</td><td>${(Number(row.roi) * 100).toFixed(1)}%</td><td>${(Number(row.cumulative_roi) * 100).toFixed(1)}%</td></tr>`).join('')}</tbody></table>`;
+  $('analyticsDailyTable').innerHTML = `<table><thead><tr><th>Date</th><th>Forecast Top-3</th><th>Hits</th><th>Paid occurrences</th><th>Stake</th><th>Receipts</th><th>Profit</th><th>Daily ROI</th><th>Cumulative ROI</th></tr></thead><tbody>${model.series.map((row) => `<tr><td><strong>${esc(row.date)}</strong></td><td class="assumption-picks">${(row.forecast_numbers || []).map((number) => `<span>${esc(number)}</span>`).join(' ') || '—'}</td><td>${row.hits}</td><td>${row.paid_occurrences}</td><td>${formatMoney(row.stake)}</td><td>${formatMoney(row.receipts)}</td><td class="${row.profit >= 0 ? 'profit-positive' : 'profit-negative'}">${formatMoney(row.profit)}</td><td>${(Number(row.roi) * 100).toFixed(1)}%</td><td>${(Number(row.cumulative_roi) * 100).toFixed(1)}%</td></tr>`).join('')}</tbody></table>`;
 }
 
 function renderAnalytics(analytics) {
@@ -1100,13 +1100,14 @@ function downloadAnalyticsCsv() {
     filename = 'xsmb_confirmed_top3_forecasts.csv';
   } else {
     if (!latestAssumptionAnalytics) return;
-    const headers = ['schema_version', 'model_id', 'model_name', 'date', 'hits', 'hit', 'precision_at_k', 'recall_at_k', 'selections', 'paid_occurrences', 'stake', 'receipts', 'profit', 'roi', 'cumulative_profit', 'cumulative_roi', 'drawdown'];
+    const headers = ['schema_version', 'model_id', 'model_name', 'date', 'forecast_numbers', 'hits', 'hit', 'precision_at_k', 'recall_at_k', 'selections', 'paid_occurrences', 'stake', 'receipts', 'profit', 'roi', 'cumulative_profit', 'cumulative_roi', 'drawdown'];
     rows = [headers];
     latestAssumptionAnalytics.models.forEach((model) => model.series.forEach((row) => {
       rows.push(headers.map((header) => {
         if (header === 'schema_version') return latestAssumptionAnalytics.schema_version;
         if (header === 'model_id') return model.model_id;
         if (header === 'model_name') return model.model_name;
+        if (header === 'forecast_numbers') return (row.forecast_numbers || []).join(' ');
         return row[header];
       }));
     }));

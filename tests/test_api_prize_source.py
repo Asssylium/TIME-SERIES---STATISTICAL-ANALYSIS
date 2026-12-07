@@ -77,6 +77,12 @@ class ApiPrizeSourceTests(unittest.TestCase):
         for item in results:
             self.assertEqual(" ".join(pick["number"] for pick in item["forecasts"]["plain_frequency_90d"]),
                              expected.loc[item["target_date"], "picks"])
+        self.assertEqual(
+            {row["date"]: row["forecast_numbers"]
+             for row in response.get_json()["analytics"]["models"][0]["series"]},
+            {item["target_date"]: [pick["number"] for pick in item["forecasts"]["plain_frequency_90d"]]
+             for item in results},
+        )
 
     def test_new_models_use_frozen_scores_and_causal_history(self):
         prizes = normalize_prizes(self.raw)
@@ -130,6 +136,12 @@ class ApiPrizeSourceTests(unittest.TestCase):
                     self.assertEqual(result["excluded_dates"], ["2026-04-11", "2026-04-12"])
                     self.assertEqual(result["analytics"]["models"][0]["model_id"], model)
                     self.assertEqual(len(result["analytics"]["models"][0]["series"]), 2)
+                    self.assertEqual(
+                        {row["date"]: row["forecast_numbers"]
+                         for row in result["analytics"]["models"][0]["series"]},
+                        {item["target_date"]: [pick["number"] for pick in item["forecasts"][model]]
+                         for item in result["results"]},
+                    )
                     bad = client.post("/api/forecast", json={**body, "target_date": "2026-04-12", "target_end_date": None})
                     self.assertEqual(bad.status_code, 400)
 
@@ -342,6 +354,11 @@ class ApiPrizeSourceTests(unittest.TestCase):
         })
         self.assertEqual(analytics["models"][0]["model_id"], "poisson_prize_90d")
         self.assertEqual(len(analytics["models"][0]["series"]), 3)
+        self.assertEqual(
+            [row["forecast_numbers"] for row in analytics["models"][0]["series"]],
+            [[pick["number"] for pick in item["forecasts"]["poisson_prize_90d"]]
+             for item in result["results"]],
+        )
         for target_text, (train, inference) in zip(
             ["2026-04-10", "2026-04-11", "2026-04-12"], calls, strict=True,
         ):

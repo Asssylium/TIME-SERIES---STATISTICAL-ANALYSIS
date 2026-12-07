@@ -49,6 +49,7 @@ class PipelineResult:
     payouts: dict[str, PayoutResult] = field(default_factory=dict)
     data_through_date: pd.Timestamp | None = None
     forecast_horizon_days: int = 1
+    daily_forecasts: dict[str, dict[str, list[str]]] = field(default_factory=dict)
 
 
 def run_pipeline(
@@ -204,6 +205,7 @@ def run_pipeline(
     evaluations: dict[str, EvaluationResult] = {}
     forecasts: dict[str, TopK] = {}
     payouts: dict[str, PayoutResult] = {}
+    daily_forecasts: dict[str, dict[str, list[str]]] = {}
 
     print("[4/5] Fitting models and evaluating the held-out test dates...", flush=True)
     for name in names:
@@ -251,6 +253,10 @@ def run_pipeline(
             ]
             if name == "poisson":
                 print("Poisson test ranks candidates by expected occurrence count, including repeats.")
+        daily_forecasts[name] = {
+            target.strftime("%Y-%m-%d"): [number for number, _ in prediction]
+            for target, prediction in zip(target_dates, predictions, strict=True)
+        }
         evaluations[name] = evaluate_test_set(truth, predictions, k=top_k, dates=target_dates)
         print_summary_report(evaluations[name])
         selection = np.zeros((len(target_dates), 100), dtype=bool)
@@ -315,6 +321,7 @@ def run_pipeline(
         train_dates, test_dates, prediction_date, evaluations, forecasts, payouts,
         data_through_date=data_through_date,
         forecast_horizon_days=int((prediction_date - data_through_date).days),
+        daily_forecasts=daily_forecasts,
     )
 
 

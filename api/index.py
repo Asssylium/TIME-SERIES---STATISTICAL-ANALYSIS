@@ -300,6 +300,12 @@ def _confirmed_analytics_payload(
 
 
 def _forecast_payload(result: Any, source_id: str, model: str, top_k: int, test_days: int) -> dict[str, Any]:
+    analytics = build_analytics_payload(result.evaluations, result.payouts)
+    daily_forecasts = result.daily_forecasts
+    for model_result in analytics["models"]:
+        forecasts_by_date = daily_forecasts[model_result["model_id"]]
+        for row in model_result["series"]:
+            row["forecast_numbers"] = forecasts_by_date[row["date"]]
     return _json_safe(
         {
             "target_date": result.prediction_date.strftime("%Y-%m-%d"),
@@ -318,7 +324,7 @@ def _forecast_payload(result: Any, source_id: str, model: str, top_k: int, test_
             },
             "evaluations": {name: dict(item.summary) for name, item in result.evaluations.items()},
             "payouts": {name: dict(item.summary) for name, item in result.payouts.items()},
-            "analytics": build_analytics_payload(result.evaluations, result.payouts),
+            "analytics": analytics,
         }
     )
 
@@ -350,9 +356,18 @@ def _prize_range_analytics(
         frequency.loc[targets].to_numpy(dtype=np.int64), selected,
         payout_mode="per_occurrence", stake=27_000, gross_payout=99_000,
     )
-    return build_analytics_payload(
+    analytics = build_analytics_payload(
         {model_id: evaluation}, {model_id: payout},
     )
+    forecasts_by_date = {
+        item["target_date"]: [
+            entry["number"] for entry in item["forecasts"][model_id]
+        ]
+        for item in settled
+    }
+    for row in analytics["models"][0]["series"]:
+        row["forecast_numbers"] = forecasts_by_date[row["date"]]
+    return analytics
 
 
 def _factored_model_payload(

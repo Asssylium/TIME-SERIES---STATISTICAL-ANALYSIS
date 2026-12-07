@@ -68,6 +68,9 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue(evaluation.per_day.index.equals(result.test_feature_dates + pd.Timedelta(days=1)))
             self.assertEqual(len(result.forecasts[name]), 3)
             self.assertEqual(len({number for number, _ in result.forecasts[name]}), 3)
+            daily = result.daily_forecasts[name]
+            self.assertEqual(list(daily), [date.strftime("%Y-%m-%d") for date in evaluation.per_day.index])
+            self.assertTrue(all(len(numbers) == 3 and len(set(numbers)) == 3 for numbers in daily.values()))
         self.assertTrue(all(0 <= score <= 1 for _, score in result.forecasts["lightgbm"]))
         self.assertIn("30-day count", output.getvalue())
         self.assertIn("P(at least one appearance)", output.getvalue())
