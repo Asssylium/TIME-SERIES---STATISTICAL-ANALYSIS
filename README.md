@@ -261,6 +261,9 @@ saved confirmations with available real draws. Unconfirmed dates are not
 treated as bets or losses and are excluded from hit rate, stake, profit, and
 ROI. Pending confirmed dates also remain outside performance totals until their
 draw is available.
+Use **Add a confirmed date** beside the ledger to generate and save a Top-3 for
+another selected date and model. Past dates are explicitly labeled
+retrospective; adding one is not evidence of a pre-draw commitment.
 
 Switch the Chart basis to **Assume every draw date** to run the historical
 walk-forward view. It treats every settled draw date in the selected period as
@@ -278,9 +281,11 @@ stronger append-only local audit workflow.
 completed draw strictly before that target. Missing calendar dates remain
 unobserved and are excluded from scoring. Add `target_end_date` to run an inclusive
 walk-forward range; every date is independently refitted with labels strictly
-before its target. The dashboard automatically splits long selections into
-31-day requests and combines the daily results. Direct API clients should do
-the same so each Vercel invocation stays within its execution window.
+before its target. Range end dates must be after the start date, and dashboard
+queries are limited to 365 calendar days. The dashboard automatically splits
+long selections into 31-day requests and combines the daily results. Direct API
+clients should do the same so each Vercel invocation stays within its execution
+window.
 
 ```json
 {

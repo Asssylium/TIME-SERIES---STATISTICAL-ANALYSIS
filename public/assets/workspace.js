@@ -20,6 +20,7 @@ const descriptions = {
 };
 const chartColors = ['#315BE8', '#16A36A', '#E28A16', '#8B5CF6', '#D64A67'];
 const CONFIRMED_STORAGE_KEY = 'xsmb.confirmedTop3Forecasts.v1';
+const MAX_QUERY_RANGE_DAYS = 365;
 let sourceData = [];
 let sourceRevision = null;
 let selectedSourceId = 'live';
@@ -123,16 +124,16 @@ function updateSource(item) {
   $('target').max = target;
   $('targetEnd').value = '';
   $('targetEnd').max = target;
-  $('targetEnd').min = target;
-  $('latestMetric').textContent = item.last_date || '--';
-  $('latestDetail').textContent = item.days ? `${Number(item.days).toLocaleString()} observed days` : 'Source unavailable';
-  $('dataStatus').textContent = item.error || `${Number(item.days || 0).toLocaleString()} ${item.kind === 'local' ? 'local' : 'GitHub'} rows passed validation.`;
-  $('readyStatus').textContent = target ? `Ready for target ${target}.` : 'Target date unavailable.';
   $('setupTarget').value = target;
   $('setupTarget').max = target;
   $('setupTargetEnd').value = '';
   $('setupTargetEnd').max = target;
-  $('setupTargetEnd').min = target;
+  updateRangeLimits('target', 'targetEnd');
+  updateRangeLimits('setupTarget', 'setupTargetEnd');
+  $('latestMetric').textContent = item.last_date || '--';
+  $('latestDetail').textContent = item.days ? `${Number(item.days).toLocaleString()} observed days` : 'Source unavailable';
+  $('dataStatus').textContent = item.error || `${Number(item.days || 0).toLocaleString()} ${item.kind === 'local' ? 'local' : 'GitHub'} rows passed validation.`;
+  $('readyStatus').textContent = target ? `Ready for target ${target}.` : 'Target date unavailable.';
   $('setupDataCheck').textContent = item.error || `${Number(item.days || 0).toLocaleString()} ${item.kind === 'local' ? 'local' : 'GitHub'} rows passed validation.`;
   $('setupDateCheck').textContent = target ? `Next forecast date is ${target}.` : 'The selected source is unavailable.';
   updateAnalyticsDates();
@@ -223,13 +224,30 @@ async function refreshSelectedSource() {
 function isRangeModel(id = 'model') {
   return ['poisson_prize_90d', 'plain_frequency_90d', 'factored_eb'].includes($(id).value);
 }
+function updateRangeLimits(startId, endId) {
+  const start = $(startId).value;
+  const sourceMax = selectedSource()?.next_date || '';
+  $(endId).min = start ? addDays(start, 1) : '';
+  const rangeMax = start ? addDays(start, MAX_QUERY_RANGE_DAYS - 1) : sourceMax;
+  $(endId).max = sourceMax && rangeMax
+    ? (sourceMax < rangeMax ? sourceMax : rangeMax)
+    : sourceMax || rangeMax;
+}
 function syncRangeControls() {
   const mainPrize = isRangeModel('model');
   const setupPrize = isRangeModel('setupModel');
   $('targetEnd').disabled = !mainPrize;
   $('setupTargetEnd').disabled = !setupPrize;
+  $('targetEnd').parentElement.querySelector('.hint').textContent = mainPrize
+    ? 'Optional end date; ranges are limited to 365 days and processed in 31-day batches.'
+    : 'Date ranges are available for the three prize-based models.';
+  $('setupTargetEnd').parentElement.querySelector('.hint').textContent = setupPrize
+    ? 'Optional end date; ranges are limited to 365 days and processed in 31-day batches.'
+    : 'Date ranges are available for the three prize-based models.';
   if (!mainPrize) $('targetEnd').value = '';
   if (!setupPrize) $('setupTargetEnd').value = '';
+  updateRangeLimits('target', 'targetEnd');
+  updateRangeLimits('setupTarget', 'setupTargetEnd');
   for (const [modelId, daysId] of [['model', 'days'], ['setupModel', 'setupDays']]) {
     const fixed = { poisson_prize_90d: '90', plain_frequency_90d: '90', factored_eb: '365' }[$(modelId).value];
     if (fixed) $(daysId).value = fixed;
@@ -291,6 +309,68 @@ async function confirmLatestForecast(payload) {
   records.sort((left, right) => left.target_date.localeCompare(right.target_date));
   storeConfirmedForecasts(records);
   return response.record;
+}
+
+function openAddConfirmationDialog() {
+  const source = selectedSource();
+  if (!source?.first_date || !source.next_date) {
+    $('analyticsStatus').textContent = 'Source dates are unavailable; refresh the selected source and try again.';
+    $('analyticsStatus').classList.add('error');
+    return;
+  }
+  const dateInput = $('addConfirmationDate');
+  dateInput.min = addDays(source.first_date, 1);
+  dateInput.max = source.next_date;
+  dateInput.value = source.next_date;
+  $('addConfirmationSource').textContent = `Forecast source: ${source.label}.`;
+  $('addConfirmationStatus').textContent = '';
+  $('addConfirmationStatus').classList.remove('error');
+  $('addConfirmationDialog').showModal();
+}
+
+async function saveDateConfirmation(event) {
+  event.preventDefault();
+  const date = $('addConfirmationDate').value;
+  const model = $('addConfirmationModel').value;
+  const status = $('addConfirmationStatus');
+  const button = $('saveAddConfirmation');
+  status.classList.remove('error');
+  button.disabled = true;
+  status.textContent = 'Generating and validating the selected date forecast...';
+  try {
+    if (loadConfirmedForecasts().some((record) =>
+      record.source === selectedSourceId && record.target_date === date && record.model_id === model
+    )) {
+      throw new Error('This model already has a confirmation for the selected date.');
+    }
+    const payload = await postForecast({
+      source: selectedSourceId,
+      model,
+      top_k: 3,
+      test_days: model === 'factored_eb' ? 365 : 90,
+      target_date: date,
+      target_end_date: null,
+      source_revision: sourceRevision,
+    });
+    const reason = confirmationEligibility(payload);
+    if (reason) throw new Error(reason);
+    await confirmLatestForecast(payload);
+    $('addConfirmationDialog').close();
+    $('addConfirmationForm').reset();
+    try {
+      await refreshConfirmedAnalytics({ quiet: true });
+      $('analyticsStatus').textContent = `Added ${date} to the confirmation ledger.`;
+      setConnection('API ready');
+    } catch (error) {
+      $('analyticsStatus').textContent = `Saved ${date} in this browser, but could not refresh the ledger: ${error.message}`;
+      $('analyticsStatus').classList.add('error');
+    }
+  } catch (error) {
+    status.textContent = error.message || 'Could not add the selected date.';
+    status.classList.add('error');
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function renderForecastConfirmation(payload) {
@@ -439,6 +519,13 @@ async function fetchModelRange(body, progress) {
   };
 }
 async function fetchForecastPayload(body, progress) {
+  if (body.target_date && body.target_end_date) {
+    const days = inclusiveDays(body.target_date, body.target_end_date);
+    if (days <= 1) throw new Error('End date must be after the start date.');
+    if (days > MAX_QUERY_RANGE_DAYS) {
+      throw new Error(`A forecast range may contain at most ${MAX_QUERY_RANGE_DAYS} calendar days.`);
+    }
+  }
   return ['poisson_prize_90d', 'plain_frequency_90d', 'factored_eb'].includes(body.model)
     && body.target_date && body.target_end_date
     ? fetchModelRange(body, progress) : postForecast(body);
@@ -488,7 +575,7 @@ function renderResults(payload) {
       const predictions = item.forecasts?.[payload.model] || [];
       return `<tr><td><strong>${esc(item.target_date)}</strong></td><td>${predictions.map((entry) => `<span class="number">${esc(entry.number)}</span>`).join(' ')}</td><td>${predictions.map((entry) => scoreText(entry.score)).join(' · ')}</td>${showGate ? `<td>${item.gated_picks?.length ? item.gated_picks.map(esc).join(', ') : 'Abstain'} (p=${Number(item.uniformity_pvalue).toFixed(4)})</td>` : ''}<td>${esc(item.data_through_date || '--')} (${esc(item.forecast_horizon_days || 1)}d)</td><td>${esc(item.training_start_date)} to ${esc(item.training_end_date)}</td></tr>`;
     }).join('');
-    $('resultCards').innerHTML = `<article class="panel"><div class="panel-head"><div><h2>Daily causal forecasts</h2><p>Each date uses only its preceding observed draws. ${Number(payload.excluded_dates?.length || 0)} ineligible dates omitted.</p></div><span class="eyebrow">${items.length} dates</span></div><div class="table-wrap"><table><thead><tr><th>Target date</th><th>Ranked numbers</th><th>${scoreLabel}</th>${showGate ? '<th>EB gated policy</th>' : ''}<th>Data through</th><th>History window</th></tr></thead><tbody>${rows}</tbody></table></div></article>`;
+    $('resultCards').innerHTML = `<article class="panel"><div class="panel-head"><div><h2>Daily causal forecasts</h2><p>Each date uses only its preceding observed draws. ${Number(payload.excluded_dates?.length || 0)} ineligible dates omitted.</p></div><span class="eyebrow">${items.length} dates</span></div><div class="table-wrap"><table><thead><tr><th>Target date</th><th>Forecasted numbers (Top-3)</th><th>${scoreLabel}</th>${showGate ? '<th>EB gated policy</th>' : ''}<th>Data through</th><th>History window</th></tr></thead><tbody>${rows}</tbody></table></div></article>`;
   } else {
     const cards = Object.entries(payload.forecasts || {}).map(([model, predictions], index) => `<article class="result-card ${index === 0 ? 'featured' : ''}"><h3>${esc(labels[model] || model)}</h3><p>${esc(descriptions[model] || 'Primary forecast model.')}</p><div class="number-list">${predictions.map((entry) => `<span class="number">${esc(entry.number)}</span>`).join('')}</div><div class="score-row"><span>${model === 'plain_frequency_90d' ? 'Occurrences in prior 90 days' : 'Rank scores'}</span><strong>${predictions.map((entry) => model === 'plain_frequency_90d' ? String(Number(entry.score)) : Number(entry.score).toFixed(3)).join(' · ')}</strong></div>${model === 'factored_eb' ? `<div class="score-row"><span>Gated policy (p=${Number(payload.uniformity_pvalue).toFixed(4)})</span><strong>${payload.gated_picks?.length ? payload.gated_picks.map(esc).join(', ') : 'Abstain'}</strong></div>` : ''}${payload.evaluations?.[model]?.n_days ? `<div class="score-row" style="margin-top:10px"><span>Hit rate / ROI</span><strong>${(Number(payload.evaluations[model].hit_rate_at_k || 0) * 100).toFixed(1)}% / ${(Number(payload.payouts?.[model]?.roi || 0) * 100).toFixed(1)}%</strong></div>` : ''}</article>`).join('');
     $('resultCards').innerHTML = `<div class="result-grid">${cards || '<div class="empty"><strong>No forecast rows returned</strong></div>'}</div>`;
@@ -1029,8 +1116,8 @@ document.querySelectorAll('[data-view]').forEach((button) => button.addEventList
   });
 }));
 document.querySelectorAll('[data-go]').forEach((button) => button.addEventListener('click', () => setPage(button.dataset.go)));
-$('target').addEventListener('input', () => { $('targetEnd').min = $('target').value; });
-$('setupTarget').addEventListener('input', () => { $('setupTargetEnd').min = $('setupTarget').value; });
+$('target').addEventListener('input', () => updateRangeLimits('target', 'targetEnd'));
+$('setupTarget').addEventListener('input', () => updateRangeLimits('setupTarget', 'setupTargetEnd'));
 ['source', 'setupSource', 'analyticsSource'].forEach((id) => $(id).addEventListener('change', (event) => {
   const source = sourceData.find((item) => item.id === event.target.value);
   if (source) updateSource(source);
@@ -1067,6 +1154,10 @@ $('analyticsPeriod').addEventListener('change', updateAnalyticsDates);
 $('analyticsModelFilter').addEventListener('change', (event) => {
   if (currentAnalyticsMode() === 'assumption') renderAnalyticsDailyTable(event.target.value);
 });
+$('addConfirmation').addEventListener('click', openAddConfirmationDialog);
+$('closeAddConfirmation').addEventListener('click', () => $('addConfirmationDialog').close());
+$('cancelAddConfirmation').addEventListener('click', () => $('addConfirmationDialog').close());
+$('addConfirmationForm').addEventListener('submit', saveDateConfirmation);
 $('removeSelectedConfirmations').addEventListener('click', () => removeConfirmations());
 $('removeAllConfirmations').addEventListener('click', () => removeConfirmations(true));
 $('downloadAnalytics').addEventListener('click', downloadAnalyticsCsv);

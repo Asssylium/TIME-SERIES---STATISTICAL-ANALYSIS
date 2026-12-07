@@ -69,7 +69,7 @@
               <article class="panel"><div class="panel-head"><div><h2>Cumulative ROI</h2><p>Profit divided by cumulative stake under the displayed payout rule.</p></div><span class="eyebrow">Percent</span></div><div class="chart-wrap" id="roiChart"></div></article>
             </div>
             <article class="panel" style="margin-top:18px"><div class="panel-head"><div><h2 id="analyticsResultsTitle">Confirmed results</h2><p id="analyticsResultsDescription">Totals include settled confirmed dates only.</p></div><span class="eyebrow" id="analyticsPeriodLabel">--</span></div><div class="table-wrap" id="analyticsTable"></div></article>
-            <article class="panel" style="margin-top:18px"><div class="panel-head"><div><h2 id="analyticsDailyTitle">Confirmation ledger</h2><p id="analyticsDailyDescription">Past-date entries are labeled retrospective. Pending dates have no performance impact.</p></div><select id="analyticsModelFilter" class="compact-select" disabled><option>All confirmed entries</option></select></div><div class="ledger-actions" id="ledgerActions"><span id="ledgerSelectionCount">0 selected</span><button class="btn" id="removeSelectedConfirmations" type="button" disabled>Remove selected</button><button class="btn" id="removeAllConfirmations" type="button" disabled>Remove all</button></div><div class="table-wrap analytics-daily-table" id="analyticsDailyTable"></div></article>
+            <article class="panel" style="margin-top:18px"><div class="panel-head"><div><h2 id="analyticsDailyTitle">Confirmation ledger</h2><p id="analyticsDailyDescription">Past-date entries are labeled retrospective. Pending dates have no performance impact.</p></div><select id="analyticsModelFilter" class="compact-select" disabled><option>All confirmed entries</option></select></div><div class="ledger-actions" id="ledgerActions"><button class="btn ledger-add-date" id="addConfirmation" type="button" aria-label="Add a confirmed date" title="Add a confirmed date">＋</button><span id="ledgerSelectionCount">0 selected</span><button class="btn" id="removeSelectedConfirmations" type="button" disabled>Remove selected</button><button class="btn" id="removeAllConfirmations" type="button" disabled>Remove all</button></div><div class="table-wrap analytics-daily-table" id="analyticsDailyTable"></div></article>
           </div>
         </section>
 
@@ -80,6 +80,16 @@
       </main>
     </div>
   </div>
+  <dialog id="addConfirmationDialog" class="confirmation-dialog" aria-labelledby="addConfirmationTitle">
+    <form id="addConfirmationForm">
+      <div class="panel-head"><div><h2 id="addConfirmationTitle">Add a confirmed date</h2><p id="addConfirmationSource">The selected chart source will be used.</p></div><button class="btn" id="closeAddConfirmation" type="button" aria-label="Close dialog">×</button></div>
+      <div class="notice">The selected model generates a causal Top-3 for this date. Past dates are labeled retrospective; this does not prove a pre-draw commitment.</div>
+      <div class="field"><label for="addConfirmationDate">Target date</label><input id="addConfirmationDate" type="date" required></div>
+      <div class="field"><label for="addConfirmationModel">Forecast model</label><select id="addConfirmationModel"><option value="plain_frequency_90d">Issued Top-3: Frequency 90d</option><option value="factored_eb">Factored EB</option><option value="poisson_prize_90d">Poisson Prize 90d comparison</option></select></div>
+      <div class="form-status" id="addConfirmationStatus" aria-live="polite"></div>
+      <div class="form-actions"><button class="btn" id="cancelAddConfirmation" type="button">Cancel</button><button class="btn btn-primary" id="saveAddConfirmation" type="submit">Add to ledger</button></div>
+    </form>
+  </dialog>
 <script src="/assets/workspace.js"></script>
 </body>
 </html>

@@ -44,6 +44,7 @@ LOCAL_PRIZE_CSV = ROOT / "data" / "raw" / "xsmb_local.csv"
 
 ALLOWED_MODELS = ("baseline", "lightgbm", "regularized", "poisson", "poisson_prize_90d", "plain_frequency_90d", "factored_eb", "both", "all")
 MAX_PRIZE_RANGE_DAYS = 31
+MAX_QUERY_RANGE_DAYS = 365
 PRIZE_POISSON_HISTORY_DAYS = 90
 PRIZE_POISSON_N_ESTIMATORS = 100
 FACTORED_EB_CONFIG = FactoredEBConfig(grouping="pooled", window_calendar_days=365, alpha=5000.0)
@@ -697,6 +698,15 @@ def forecast() -> Any:
             return jsonify({"error": f"{field} must use YYYY-MM-DD format."}), 400
     if target_end_date is not None and target_date is None:
         return jsonify({"error": "target_date is required when target_end_date is provided."}), 400
+    if target_end_date is not None:
+        start = calendar_date.fromisoformat(target_date)
+        end = calendar_date.fromisoformat(target_end_date)
+        if end <= start:
+            return jsonify({"error": "target_end_date must be after target_date."}), 400
+        if (end - start).days + 1 > MAX_QUERY_RANGE_DAYS:
+            return jsonify({
+                "error": f"A forecast range may contain at most {MAX_QUERY_RANGE_DAYS} calendar days."
+            }), 400
     if target_end_date is not None and model not in ("poisson_prize_90d", *FACTORED_MODELS):
         return jsonify({"error": "Date ranges are supported by Poisson Prize 90d, Plain Frequency 90d, and Factored EB."}), 400
     try:

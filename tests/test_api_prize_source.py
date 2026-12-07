@@ -133,6 +133,22 @@ class ApiPrizeSourceTests(unittest.TestCase):
                     bad = client.post("/api/forecast", json={**body, "target_date": "2026-04-12", "target_end_date": None})
                     self.assertEqual(bad.status_code, 400)
 
+    def test_api_rejects_invalid_or_over_year_ranges(self):
+        client = api.app.test_client()
+        base = {"source": "live", "model": "plain_frequency_90d"}
+        cases = [
+            ("2026-04-12", "2026-04-12", "must be after"),
+            ("2026-04-13", "2026-04-12", "must be after"),
+            ("2026-01-01", "2027-01-01", "at most 365 calendar days"),
+        ]
+        for start, end, message in cases:
+            with self.subTest(start=start, end=end):
+                response = client.post("/api/forecast", json={
+                    **base, "target_date": start, "target_end_date": end,
+                })
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(message, response.get_json()["error"])
+
     def test_sources_expose_live_and_local_prize_feeds(self):
         with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source):
             response = api.app.test_client().get("/api/sources")
