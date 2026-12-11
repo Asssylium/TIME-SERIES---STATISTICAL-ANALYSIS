@@ -57,6 +57,12 @@ def normalize_prizes(raw: pd.DataFrame) -> pd.DataFrame:
         if not text.str.fullmatch(r"[0-9]{1," + str(width) + "}").fillna(False).all():
             raise DataValidationError(f"Invalid prize value or digit width in {column}.")
         normalized[column] = text.str.zfill(width)
+    placeholders = normalized.loc[:, list(PRIZE_COLUMNS)].eq(
+        {column: "0" * width for column, width in PRIZE_WIDTHS.items()}
+    ).all(axis=1)
+    if placeholders.any():
+        dates = ", ".join(normalized.loc[placeholders, "date"].astype(str).head(5))
+        raise DataValidationError(f"All-zero prize placeholder on {dates}. Omit no-draw rows from the source.")
     # Reuse the production date/27-results validation before indexing.
     XSMBDataLoader(prize_columns=PRIZE_COLUMNS).preprocess_and_build_matrices(normalized)
     normalized["date"] = pd.to_datetime(normalized.date, format="%Y-%m-%d")

@@ -62,6 +62,9 @@ function setConnection(text, offline = false) {
 }
 
 function isoDay(date) { return date.toISOString().slice(0, 10); }
+function drawClock(now = new Date()) {
+  return Number.isNaN(now.getTime()) ? '' : new Date(now.getTime() + 7 * 3600000).toISOString();
+}
 function addDays(isoDate, amount) {
   const date = new Date(`${isoDate}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + amount);
@@ -301,13 +304,14 @@ function confirmationEligibility(payload) {
       || payload.target_date !== addDays(payload.data_through_date, 1)) {
     return 'Only a next-day forecast using the immediately preceding draw can be confirmed.';
   }
+  if (payload.target_date > drawClock().slice(0, 10)) return 'Confirm on the target draw date.';
   return null;
 }
 
 async function confirmLatestForecast(payload) {
   const predictions = payload.forecasts[payload.model];
   const response = await postJson('/api/confirmed/confirm', {
-    source: selectedSourceId, model_id: payload.model, top_k: 3,
+    source: payload.source, model_id: payload.model, top_k: 3,
     target_date: payload.target_date, data_through_date: payload.data_through_date,
     numbers: predictions.map((entry) => entry.number),
   });
@@ -400,8 +404,12 @@ function renderForecastConfirmation(payload) {
   const record = existing || {
     numbers: (payload.forecasts?.[payload.model] || []).map((entry) => entry.number),
   };
-  const retrospective = existing ? existing.confirmation_kind === 'retrospective' : Boolean(selectedSource()?.last_date && payload.target_date <= selectedSource().last_date);
-  const settled = existing && latestConfirmedPayload?.records?.find((row) => row.confirmation_id === existing.confirmation_id && row.status === 'settled');
+  const ledgerEntry = existing && latestConfirmedPayload?.records?.find((row) => row.confirmation_id === existing.confirmation_id);
+  const entryClock = drawClock(existing ? new Date(existing.confirmed_at_utc) : new Date());
+  const retrospective = ledgerEntry ? ledgerEntry.confirmation_kind === 'retrospective'
+    : existing?.confirmation_kind === 'retrospective' || payload.target_date !== entryClock.slice(0, 10)
+      || entryClock.slice(11, 16) >= '18:00' || (!existing && payload.target_date <= selectedSource()?.last_date);
+  const settled = ledgerEntry?.status === 'settled' ? ledgerEntry : null;
   const outcome = settled
     ? `Actual matches: ${settled.matching_numbers.length ? settled.matching_numbers.map((item) => `${item.number}x${item.count}`).join(', ') : 'none'}. ${settled.hits} hit numbers, ${settled.paid_occurrences} paid occurrences, ${formatMoney(settled.receipts)} receipts, ${formatMoney(settled.profit)} profit (${(settled.profit / settled.stake * 100).toFixed(1)}% ROI).`
     : 'Open the confirmation ledger to see the comparison with the actual draw.';
@@ -513,6 +521,7 @@ async function fetchModelRange(body, progress) {
     const batchEnd = new Date(cursor);
     batchEnd.setUTCDate(batchEnd.getUTCDate() + 30);
     if (batchEnd > end) batchEnd.setTime(end.getTime());
+    if (end - batchEnd === 86400000) batchEnd.setUTCDate(batchEnd.getUTCDate() - 1);
     progress?.(batchNumber, totalBatches);
     batches.push(await postForecast({
       ...body, target_date: isoDay(cursor), target_end_date: isoDay(batchEnd),
@@ -524,6 +533,7 @@ async function fetchModelRange(body, progress) {
   return {
     ...batches[0], target_start_date: body.target_date, target_end_date: body.target_end_date,
     result_count: batches.reduce((sum, batch) => sum + Number(batch.result_count || 0), 0),
+    excluded_dates: batches.flatMap((batch) => batch.excluded_dates || []),
     results: batches.flatMap((batch) => batch.results || []),
     analytics: mergeAnalytics(batches.map((batch) => batch.analytics)),
   };
@@ -581,11 +591,15 @@ function renderResults(payload) {
   const scoreText = (score) => isFrequency ? String(Number(score)) : Number(score).toFixed(3);
   if (isRange) {
     const showGate = payload.model === 'factored_eb';
+    const skipped = payload.excluded_dates || [];
+    const skippedDetails = skipped.length
+      ? `<details class="notice"><summary>Skipped dates (${skipped.length})</summary><p>${skipped.map(esc).join(', ')}</p><p>Each skipped target lacks its own completed draw or the immediately preceding calendar draw.</p></details>`
+      : '';
     const rows = items.map((item) => {
       const predictions = item.forecasts?.[payload.model] || [];
       return `<tr><td><strong>${esc(item.target_date)}</strong></td><td>${predictions.map((entry) => `<span class="number">${esc(entry.number)}</span>`).join(' ')}</td><td>${predictions.map((entry) => scoreText(entry.score)).join(' · ')}</td>${showGate ? `<td>${item.gated_picks?.length ? item.gated_picks.map(esc).join(', ') : 'Abstain'} (p=${Number(item.uniformity_pvalue).toFixed(4)})</td>` : ''}<td>${esc(item.data_through_date || '--')} (${esc(item.forecast_horizon_days || 1)}d)</td><td>${esc(item.training_start_date)} to ${esc(item.training_end_date)}</td></tr>`;
     }).join('');
-    $('resultCards').innerHTML = `<article class="panel"><div class="panel-head"><div><h2>Daily causal forecasts</h2><p>Each date uses only its preceding observed draws. ${Number(payload.excluded_dates?.length || 0)} ineligible dates omitted.</p></div><span class="eyebrow">${items.length} dates</span></div><div class="table-wrap"><table><thead><tr><th>Target date</th><th>Forecasted numbers (Top-3)</th><th>${scoreLabel}</th>${showGate ? '<th>EB gated policy</th>' : ''}<th>Data through</th><th>History window</th></tr></thead><tbody>${rows}</tbody></table></div></article>`;
+    $('resultCards').innerHTML = `<article class="panel"><div class="panel-head"><div><h2>Daily causal forecasts</h2><p>Each date uses its immediately preceding calendar draw. ${skipped.length} ineligible dates omitted.</p></div><span class="eyebrow">${items.length} dates</span></div>${skippedDetails}<div class="table-wrap"><table><thead><tr><th>Target date</th><th>Forecasted numbers (Top-3)</th><th>${scoreLabel}</th>${showGate ? '<th>EB gated policy</th>' : ''}<th>Data through</th><th>History window</th></tr></thead><tbody>${rows}</tbody></table></div></article>`;
   } else {
     const cards = Object.entries(payload.forecasts || {}).map(([model, predictions], index) => `<article class="result-card ${index === 0 ? 'featured' : ''}"><h3>${esc(labels[model] || model)}</h3><p>${esc(descriptions[model] || 'Primary forecast model.')}</p><div class="number-list">${predictions.map((entry) => `<span class="number">${esc(entry.number)}</span>`).join('')}</div><div class="score-row"><span>${model === 'plain_frequency_90d' ? 'Occurrences in prior 90 days' : 'Rank scores'}</span><strong>${predictions.map((entry) => model === 'plain_frequency_90d' ? String(Number(entry.score)) : Number(entry.score).toFixed(3)).join(' · ')}</strong></div>${model === 'factored_eb' ? `<div class="score-row"><span>Gated policy (p=${Number(payload.uniformity_pvalue).toFixed(4)})</span><strong>${payload.gated_picks?.length ? payload.gated_picks.map(esc).join(', ') : 'Abstain'}</strong></div>` : ''}${payload.evaluations?.[model]?.n_days ? `<div class="score-row" style="margin-top:10px"><span>Hit rate / ROI</span><strong>${(Number(payload.evaluations[model].hit_rate_at_k || 0) * 100).toFixed(1)}% / ${(Number(payload.payouts?.[model]?.roi || 0) * 100).toFixed(1)}%</strong></div>` : ''}</article>`).join('');
     $('resultCards').innerHTML = `<div class="result-grid">${cards || '<div class="empty"><strong>No forecast rows returned</strong></div>'}</div>`;
@@ -794,6 +808,10 @@ function renderAnalyticsDailyTable(modelId) {
   }).join('')}</tbody></table>`;
 }
 
+function renderAnalyticsTotals(container, models) {
+  container.innerHTML = `<table><thead><tr><th>Model</th><th>Days</th><th>Hit rate</th><th>Total hits</th><th>Mean hits/day</th><th>ROI</th><th>Profit</th><th>Max drawdown</th></tr></thead><tbody>${models.map((model) => `<tr><td><strong>${esc(model.model_name)}</strong></td><td>${model.summary.days}</td><td>${(Number(model.summary.hit_rate) * 100).toFixed(1)}%</td><td>${model.summary.total_hits}</td><td>${Number(model.summary.mean_hits).toFixed(2)}</td><td>${(Number(model.summary.roi) * 100).toFixed(1)}%</td><td class="${model.summary.total_profit >= 0 ? 'profit-positive' : 'profit-negative'}">${formatMoney(model.summary.total_profit)}</td><td>${formatMoney(model.summary.max_drawdown)}</td></tr>`).join('')}</tbody></table>`;
+}
+
 function renderAnalytics(analytics) {
   latestAnalytics = analytics;
   chartViewport = { start: 0, end: null };
@@ -804,7 +822,7 @@ function renderAnalytics(analytics) {
     ? `${analytics.period.start_date} to ${analytics.period.end_date}` : 'No settled dates';
   $('analyticsSummary').innerHTML = models.map((model, index) => `<article class="analytics-summary-card"><div class="label"><span class="model-swatch" style="background:${chartColors[index % chartColors.length]}"></span>${esc(model.model_name)}</div><div class="value">${(Number(model.summary.roi) * 100).toFixed(1)}% ROI</div><div class="muted">${(Number(model.summary.hit_rate) * 100).toFixed(1)}% hit days · ${Number(model.summary.mean_hits).toFixed(2)} hits/day</div></article>`).join('');
   renderAnalyticsCharts();
-  $('analyticsTable').innerHTML = `<table><thead><tr><th>Model</th><th>Days</th><th>Hit rate</th><th>Total hits</th><th>Mean hits/day</th><th>ROI</th><th>Profit</th><th>Max drawdown</th></tr></thead><tbody>${models.map((model) => `<tr><td><strong>${esc(model.model_name)}</strong></td><td>${model.summary.days}</td><td>${(Number(model.summary.hit_rate) * 100).toFixed(1)}%</td><td>${model.summary.total_hits}</td><td>${Number(model.summary.mean_hits).toFixed(2)}</td><td>${(Number(model.summary.roi) * 100).toFixed(1)}%</td><td class="${model.summary.total_profit >= 0 ? 'profit-positive' : 'profit-negative'}">${formatMoney(model.summary.total_profit)}</td><td>${formatMoney(model.summary.max_drawdown)}</td></tr>`).join('')}</tbody></table>`;
+  renderAnalyticsTotals($('analyticsTable'), models);
   const filter = $('analyticsModelFilter');
   if (filter?.tagName === 'SELECT') {
     filter.disabled = false;
@@ -815,20 +833,22 @@ function renderAnalytics(analytics) {
 
 function setAnalyticsModeLabels(mode) {
   const confirmed = mode === 'confirmed';
+  $('retrospectiveResults').hidden = true;
+  $('comparisonSkippedDates').hidden = true;
   $('ledgerActions').hidden = !confirmed;
   $('analyticsPageKicker').textContent = confirmed ? 'CONFIRMED PERFORMANCE' : 'ASSUMPTION BACKTEST';
   $('analyticsPageTitle').textContent = confirmed ? 'Confirmed forecast charts' : 'Assumption charts';
   $('analyticsPageLede').textContent = confirmed
-    ? 'Charts score saved Top-3 confirmations. Past-date entries are labeled retrospective in the ledger.'
+    ? 'Charts show settled Top-3 forecasts confirmed before 18:00 (UTC+7) on the draw date.'
     : 'Charts assume a Top-3 forecast was used on every settled draw date in the selected historical period.';
   $('analyticsPanelTitle').textContent = confirmed ? 'Confirmed forecast journal' : 'Assumption configuration';
   $('analyticsPanelDescription').textContent = confirmed
     ? 'Refresh the selected source to settle saved confirmations whose real draw is now available.'
     : 'Run a historical walk-forward backtest with the same Top-3 rule on every eligible date.';
   $('analyticsModeBadge').textContent = confirmed ? 'User checked · Top-3' : 'Every draw date · Top-3';
-  $('analyticsResultsTitle').textContent = confirmed ? 'Confirmed results' : 'Assumption results';
+  $('analyticsResultsTitle').textContent = confirmed ? 'Prospective results' : 'Assumption results';
   $('analyticsResultsDescription').textContent = confirmed
-    ? 'Totals include settled confirmed dates only.'
+    ? 'Totals use confirmations made before the draw deadline.'
     : 'Totals assume every settled draw date in the selected period was played.';
   $('analyticsDailyTitle').textContent = confirmed ? 'Confirmation ledger' : 'Daily assumption data';
   $('analyticsDailyDescription').textContent = confirmed
@@ -841,6 +861,7 @@ function renderEmptyConfirmedAnalytics() {
   chartViewport = { start: 0, end: null };
   $('analyticsOutput').hidden = false;
   $('downloadAnalytics').hidden = true;
+  $('retrospectiveResults').hidden = true;
   $('analyticsSummary').innerHTML = '';
   $('analyticsTable').innerHTML = '<div class="empty"><strong>No confirmed forecasts yet</strong><p>Only dates confirmed on the forecast results page will appear here.</p></div>';
   renderConfirmedDailyTable([]);
@@ -856,6 +877,11 @@ function renderAssumptionAnalytics(analytics) {
   latestAssumptionAnalytics = analytics;
   setAnalyticsModeLabels('assumption');
   renderAnalytics(analytics);
+  const skipped = analytics.skipped_dates || [];
+  $('comparisonSkippedDates').hidden = !skipped.length;
+  $('comparisonSkippedList').innerHTML = skipped.length
+    ? `<div class="table-wrap"><table><thead><tr><th>Target date</th><th>Models without an eligible result</th></tr></thead><tbody>${skipped.map((row) => `<tr><td>${esc(row.date)}</td><td>${row.models.map((id) => esc(labels[id] || id)).join(', ')}</td></tr>`).join('')}</tbody></table></div>`
+    : '';
   $('analyticsModelFilter').disabled = false;
   $('downloadAnalytics').hidden = false;
 }
@@ -867,6 +893,8 @@ async function runAssumptionAnalytics() {
   const selectedModels = [...document.querySelectorAll('input[name="analyticsModel"]:checked')].map((input) => input.value);
   const start = $('analyticsStart').value;
   const end = $('analyticsEnd').value;
+  const sourceId = selectedSourceId;
+  const revision = sourceRevision;
   const topK = Number($('analyticsTopK').value);
   if (!selectedModels.length) throw new Error('Select at least one model.');
   if (!start || !end) throw new Error('Choose a start and end date.');
@@ -891,28 +919,40 @@ async function runAssumptionAnalytics() {
       let payload;
       if (['poisson_prize_90d', 'plain_frequency_90d', 'factored_eb'].includes(model)) {
         payload = await fetchModelRange({
-          source: selectedSourceId, model, top_k: 3, test_days: 90,
-          target_date: start, target_end_date: end, source_revision: sourceRevision,
+          source: sourceId, model, top_k: 3, test_days: 90,
+          target_date: start, target_end_date: end, source_revision: revision,
         }, (batch, total) => {
           status.textContent = `Running ${labels[model]} · batch ${batch} of ${total}...`;
         });
       } else {
         payload = await postForecast({
-          source: selectedSourceId, model, top_k: 3, test_days: Math.max(30, days),
+          source: sourceId, model, top_k: 3, test_days: Math.max(30, days),
           target_date: addDays(end, 1), target_end_date: null,
-          source_revision: sourceRevision,
+          source_revision: revision,
         });
       }
       envelopes.push(payload.analytics);
     }
     const analytics = mergeAnalytics(envelopes, selectedModels);
-    analytics.models = analytics.models.map((model) => summarizeSeries({
-      ...model, series: model.series.filter((row) => row.date >= start && row.date <= end),
-    }));
     const missing = selectedModels.filter((modelId) => !analytics.models.some((model) => model.model_id === modelId));
     if (missing.length) throw new Error(`No settled chart data returned for: ${missing.map((id) => labels[id] || id).join(', ')}.`);
-    const dates = analytics.models.flatMap((model) => model.series.map((row) => row.date)).sort();
-    analytics.period = { start_date: dates[0] || null, end_date: dates.at(-1) || null };
+    const modelDates = analytics.models.map((model) => new Set(model.series.map((row) => row.date)));
+    const dates = [...modelDates[0]].filter((date) => date >= start && date <= end
+      && modelDates.every((set) => set.has(date))).sort();
+    if (!dates.length) throw new Error('The selected models have no eligible dates in common for this period.');
+    if (selectedSourceId !== sourceId) throw new Error('The chart source changed. Run the chart again for the selected source.');
+    const commonDates = new Set(dates);
+    const skipped = [];
+    for (let day = start; day <= end; day = addDays(day, 1)) {
+      const absent = analytics.models.filter((model, index) => !modelDates[index].has(day))
+        .map((model) => model.model_id);
+      if (absent.length) skipped.push({ date: day, models: absent });
+    }
+    analytics.skipped_dates = skipped;
+    analytics.models = analytics.models.map((model) => summarizeSeries({
+      ...model, series: model.series.filter((row) => commonDates.has(row.date)),
+    }));
+    analytics.period = { start_date: dates[0], end_date: dates.at(-1) };
     renderAssumptionAnalytics(analytics);
     runs.unshift({
       date: new Date().toLocaleString(), model: 'analytics', target: `${start} to ${end}`,
@@ -920,7 +960,7 @@ async function runAssumptionAnalytics() {
     });
     runs = runs.slice(0, 20);
     renderHistory();
-    status.textContent = `Assumption analysis complete: ${selectedModels.length} model${selectedModels.length === 1 ? '' : 's'} across ${days} days.`;
+    status.textContent = `Scored ${dates.length} common draw dates out of ${days} calendar days; ${skipped.length} skipped dates listed below.`;
     setConnection('API ready');
     return analytics;
   } finally {
@@ -1032,10 +1072,13 @@ function renderConfirmedAnalytics(payload) {
   setAnalyticsModeLabels('confirmed');
   renderAnalytics(payload.analytics);
   const analytics = payload.analytics;
+  const retrospectiveModels = payload.retrospective_analytics?.models || [];
+  $('retrospectiveResults').hidden = !retrospectiveModels.length;
+  renderAnalyticsTotals($('retrospectiveTable'), retrospectiveModels);
   const modelCards = $('analyticsSummary').innerHTML;
-  $('analyticsSummary').innerHTML = `<article class="analytics-summary-card"><div class="label">Confirmed entries</div><div class="value">${analytics.confirmed_count}</div><div class="muted">${analytics.retrospective_count || 0} retrospective</div></article><article class="analytics-summary-card"><div class="label">Settled</div><div class="value">${analytics.settled_count}</div><div class="muted">Included in hit rate and ROI</div></article><article class="analytics-summary-card"><div class="label">Pending</div><div class="value">${analytics.pending_count}</div><div class="muted">No stake or result yet</div></article>${modelCards}`;
+  $('analyticsSummary').innerHTML = `<article class="analytics-summary-card"><div class="label">Confirmed entries</div><div class="value">${analytics.confirmed_count}</div><div class="muted">${analytics.retrospective_count || 0} retrospective</div></article><article class="analytics-summary-card"><div class="label">Settled prospective</div><div class="value">${analytics.prospective_settled_count}</div><div class="muted">Included in the charts</div></article><article class="analytics-summary-card"><div class="label">Settled retrospective</div><div class="value">${analytics.retrospective_settled_count || 0}</div><div class="muted">Separate performance table below</div></article><article class="analytics-summary-card"><div class="label">Pending</div><div class="value">${analytics.pending_count}</div><div class="muted">No stake or result yet</div></article>${modelCards}`;
   if (!(analytics.models || []).length) {
-    $('analyticsTable').innerHTML = '<div class="empty"><strong>No settled confirmed dates</strong><p>Pending confirmations will be scored after the selected source contains their draw.</p></div>';
+    $('analyticsTable').innerHTML = '<div class="empty"><strong>No settled prospective dates</strong><p>Pre-deadline confirmations appear here once their draws are available.</p></div>';
   }
   $('analyticsPeriodLabel').textContent = analytics.period?.start_date
     ? `${analytics.period.start_date} to ${analytics.period.end_date}` : 'No settled dates';

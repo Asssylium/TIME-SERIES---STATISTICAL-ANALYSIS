@@ -16,12 +16,12 @@ Set-Location 'D:\TIME-SERIES & STATISTICAL ANALYSIS'
 
 `run` tải dữ liệu giải gốc, chấm các dự báo cũ đã có đủ kết quả, rồi ghi dự báo hôm nay nếu đủ điều kiện. Chạy nhiều lần không thay dự báo hoặc nhân đôi tiền thưởng. Không có tùy chọn ghi lùi ngày. `status` tái tạo báo cáo, `verify` kiểm tra chuỗi sự kiện.
 
-[Lệnh chạy](./run_paper.ps1) sử dụng Python của pgAdmin và thư viện tại `D:/xsmb-model-check/deps` đang có trên máy. Không phụ thuộc lệnh `python` trong PATH. Máy khác cần cấu hình lại hai đường dẫn này trước khi bắt đầu thử nghiệm.
+[Lệnh chạy](./run_paper.ps1) tự chọn bản mã và môi trường Python đã đóng băng tại `work/paper_trial_2026-10-30_runtime/` cho sổ gốc. Lệnh `status` và `verify` đọc đúng `reports/paper_trial/journal.sqlite3`. Không dùng mã nguồn hiện tại để ghi thêm vào sổ gốc vì mã băm giao thức đã khóa sẽ không khớp. Khi cài lịch, [trình cài lịch](./install_paper_schedule.ps1) truyền đường dẫn sổ gốc tường minh và giữ nguyên thời gian chạy cùng tài khoản của tác vụ cũ.
 
 ## Quy tắc đã khóa
 
 - Phương án chính: **Poisson Top 5**; Binary Top 5 và Regularized Top 5 là hai đối chứng. Ba tài khoản giả lập riêng, không cộng chúng thành một chiến lược.
-- 27.000đ/số/ngày; nhận tổng 99.000đ **mỗi lần xuất hiện**. Không cộng thêm hoàn vốn. Một số về hai lần nhận 198.000đ.
+- Sổ gốc: 23.000đ/số/ngày; nhận tổng 80.000đ **mỗi lần xuất hiện**. Không cộng thêm hoàn vốn. Một số về hai lần nhận 160.000đ. Quy tắc Top-3 27.000đ/99.000đ trong hướng dẫn hiện tại là giao thức khác, không áp dụng cho sổ này.
 - Mỗi ngày phải ghi hoàn tất trước **18:00 UTC+7**. Mô hình chỉ nhận kết quả đến hôm trước. Nếu nguồn đã có kết quả hôm nay, từ chối ghi dự báo mang tính tương lai.
 - Chấm kết quả từ **19:00** trở đi và chỉ khi nguồn có đủ 27 giải hợp lệ. Kết quả ngày cũ có thể được chấm vào lần chạy sau.
 - Huấn luyện ban đầu với nhãn có trước ngày bắt đầu, sau đó huấn luyện lại vào quý lịch mới, dùng nhãn trước quý mới. Cửa sổ nhãn 1.095 ngày; tham số, phiên bản thư viện và mã nguồn được ghi trong giao thức. Không tìm tham số mới trên kết quả thử nghiệm.
@@ -38,7 +38,7 @@ Sổ đã khởi tạo giữ nguyên giao thức và số tiền đã khóa; kh�
 Get-ScheduledTask -TaskName 'XSMB-Paper-90Day-Trial'
 ```
 
-[Trình cài lịch](./install_paper_schedule.ps1) tạo một tác vụ Windows chạy hằng ngày lúc **17:00** và **19:30**, kết thúc sau ngày thứ 90. Không ghi đè tác vụ đã tồn tại. Cửa sổ chạy được ẩn, quyền người dùng thường, không lưu mật khẩu. Nhật ký mỗi lần chạy nằm trong `reports/paper_trial/logs/`.
+[Trình cài lịch](./install_paper_schedule.ps1) tạo một tác vụ Windows chạy hằng ngày lúc **17:00** và **19:30**, kết thúc sau ngày thứ 90. Nếu tác vụ đã tồn tại, lệnh chỉ cập nhật đường dẫn chạy và sổ; giữ nguyên thời gian chạy và tài khoản. Cửa sổ chạy được ẩn, quyền người dùng thường, không lưu mật khẩu. Nhật ký mỗi lần chạy nằm trong `reports/paper_trial/logs/`.
 
 **Máy phải đang bật và tài khoản Windows này đang đăng nhập.** Không bảo đảm chạy khi máy ngủ hoặc tắt. Tác vụ có thể chạy bù khi khả dụng, nhưng chương trình vẫn từ chối ghi dự báo quá 18:00. Nguồn cập nhật chậm sẽ được chấm trong lần chạy sau. Trong Task Scheduler, mã thoát khác 0 là lỗi; đọc log để xử lý, không sửa sổ để che ngày bỏ lỡ.
 

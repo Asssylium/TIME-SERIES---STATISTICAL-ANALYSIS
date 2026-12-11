@@ -1,0 +1,18 @@
+{
+  "draws": 1769,
+  "paired_occurrences_per_draw_delta": -0.014132278123233465,
+  "descriptive_95pct_delta_interval": [
+    -0.054267947993216506,
+    0.026568682871678916
+  ],
+  "frequency90": {
+    "paid_occurrences": 1519,
+    "profit_vnd": 7092000,
+    "roi_pct": 4.9494378493813205
+  },
+  "ema45": {
+    "paid_occurrences": 1494,
+    "profit_vnd": 4617000,
+    "roi_pct": 3.22215941209723
+  }
+}

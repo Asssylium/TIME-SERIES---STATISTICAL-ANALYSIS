@@ -1,1 +1,4 @@
 ﻿date,model,distinct_hits,paid_occurrences,cost,receipts,profit,numbers,counts
+2026-10-30,prize_binary,0,0,115000,0,-115000,16 96 90 86 91,0 0 0 0 0
+2026-10-30,prize_poisson,1,1,115000,80000,-35000,45 86 96 75 91,0 0 0 1 0
+2026-10-30,regularized,2,2,115000,160000,45000,91 14 52 34 69,0 1 1 0 0

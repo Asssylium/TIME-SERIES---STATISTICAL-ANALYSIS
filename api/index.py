@@ -37,6 +37,9 @@ from src.factored_eb_model import (  # noqa: E402
     FactoredEBConfig, FactoredEBPredictor, extract_slot_digits_and_counts,
     rank_top_k_ascending_tiebreak,
 )
+from src.forecast_timing import (  # noqa: E402
+    DRAW_TIMEZONE, ONE_DAY, eligible_next_draw_targets, validate_prospective_timestamp,
+)
 from src.prize_features import RAW_PRIZE_URL, build_prize_feature_dataset, normalize_prizes  # noqa: E402
 from src.prize_models import PrizeLGBMPredictor  # noqa: E402
 
@@ -110,7 +113,7 @@ def _load_matrices(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Load source matrices; a revision key explicitly bypasses stale cache entries."""
     loader = XSMBDataLoader(url=_source_url(source_id), timeout=60)
-    return loader.preprocess_and_build_matrices(loader.load_data())
+    return loader.preprocess_and_build_matrices(normalize_prizes(loader.load_data()).reset_index())
 
 
 @lru_cache(maxsize=4)
@@ -125,8 +128,6 @@ def _source_item(source_id: str, source_revision: str | None = None) -> dict[str
     source = _source_catalog()[source_id]
     source_revision = _source_cache_revision(source_id, source_revision)
     item: dict[str, Any] = {key: source[key] for key in ("id", "label", "kind")}
-    if source_id == "local":
-        normalize_prizes(_load_raw(source_id, source_revision))
     frequency, _ = _load_matrices(source_id, source_revision)
     item["first_date"] = frequency.index[0].strftime("%Y-%m-%d")
     item["last_date"] = frequency.index[-1].strftime("%Y-%m-%d")
@@ -171,7 +172,7 @@ def _confirmed_numbers(value: Any) -> list[str]:
     if not isinstance(value, list) or len(value) != CONFIRMED_TOP_K:
         raise ValueError("A confirmed forecast must contain exactly three numbers.")
     numbers = [str(number) for number in value]
-    if any(len(number) != 2 or not number.isdigit() for number in numbers):
+    if any(len(number) != 2 or not number.isascii() or not number.isdigit() for number in numbers):
         raise ValueError("Confirmed numbers must be two-digit strings from 00 to 99.")
     if len(set(numbers)) != CONFIRMED_TOP_K:
         raise ValueError("Confirmed forecast numbers must be distinct.")
@@ -198,6 +199,12 @@ def _validated_confirmation(value: Any) -> dict[str, Any]:
     confirmed_at = value.get("confirmed_at_utc")
     if not isinstance(confirmed_at, str) or not confirmed_at or len(confirmed_at) > 64:
         raise ValueError("confirmed_at_utc is invalid.")
+    try:
+        timestamp = datetime.fromisoformat(confirmed_at.replace("Z", "+00:00"))
+        if timestamp.utcoffset() is None:
+            raise ValueError
+    except ValueError as exc:
+        raise ValueError("confirmed_at_utc must be a timezone-aware ISO timestamp.") from exc
     record = {
         "record_version": version,
         "source": source_id,
@@ -216,7 +223,43 @@ def _validated_confirmation(value: Any) -> dict[str, Any]:
     expected = _confirmation_digest(record)
     if value.get("confirmation_id") != expected:
         raise ValueError("Confirmed forecast integrity check failed.")
-    return {**record, "confirmation_id": expected}
+    kind = record.get("confirmation_kind", "prospective")
+    if kind == "prospective":
+        try:
+            validate_prospective_timestamp(target.date(), timestamp)
+        except ValueError:
+            kind = "retrospective"
+    return {**record, "confirmation_id": expected, "confirmation_kind": kind}
+
+
+def _confirmation_charts(by_model: dict[str, list[tuple[dict[str, Any], np.ndarray]]]) -> dict[str, Any]:
+    """Build analytics for settled entries of a single confirmation kind."""
+    evaluations = {}
+    payouts = {}
+    for model_id, items in by_model.items():
+        target_index = pd.DatetimeIndex([row["target_date"] for row, _ in items])
+        predictions = [row["numbers"] for row, _ in items]
+        actual_rows = [actual for _, actual in items]
+        truth = [np.repeat(np.arange(100), actual).tolist() for actual in actual_rows]
+        evaluations[model_id] = evaluate_test_set(
+            truth, predictions, k=CONFIRMED_TOP_K, dates=target_index,
+        )
+        selected = np.zeros((len(items), 100), dtype=bool)
+        for row_index, numbers in enumerate(predictions):
+            selected[row_index, [int(number) for number in numbers]] = True
+        payouts[model_id] = evaluate_payouts(
+            np.stack(actual_rows), selected, payout_mode="per_occurrence",
+            stake=27_000, gross_payout=99_000,
+        )
+    analytics = build_analytics_payload(evaluations, payouts)
+    for model in analytics["models"]:
+        rows_by_date = {row["target_date"]: row for row, _ in by_model[model["model_id"]]}
+        for series in model["series"]:
+            row = rows_by_date[series["date"]]
+            series.update({key: row[key] for key in (
+                "confirmed_at_utc", "numbers", "matching_numbers", "confirmation_id", "confirmation_kind",
+            )})
+    return analytics
 
 
 def _confirmed_analytics_payload(
@@ -225,7 +268,9 @@ def _confirmed_analytics_payload(
     """Settle only explicit browser confirmations and build chart-compatible rows."""
     latest = frequency.index[-1]
     status_rows: list[dict[str, Any]] = []
-    by_model: dict[str, list[tuple[dict[str, Any], np.ndarray]]] = {}
+    by_kind: dict[str, dict[str, list[tuple[dict[str, Any], np.ndarray]]]] = {
+        "prospective": {}, "retrospective": {},
+    }
 
     for record in sorted(records, key=lambda item: item["target_date"]):
         target = pd.Timestamp(record["target_date"])
@@ -250,41 +295,17 @@ def _confirmed_analytics_payload(
                 "receipts": receipts,
                 "profit": receipts - CONFIRMED_TOP_K * 27_000,
             })
-            by_model.setdefault(record["model_id"], []).append((row, actual))
+            by_kind[record["confirmation_kind"]].setdefault(record["model_id"], []).append((row, actual))
         status_rows.append(row)
 
-    evaluations = {}
-    payouts = {}
-    for model_id, items in by_model.items():
-        target_index = pd.DatetimeIndex([row["target_date"] for row, _ in items])
-        predictions = [row["numbers"] for row, _ in items]
-        actual_rows = [actual for _, actual in items]
-        truth = [np.repeat(np.arange(100), actual).tolist() for actual in actual_rows]
-        evaluation = evaluate_test_set(
-            truth, predictions, k=CONFIRMED_TOP_K, dates=target_index,
-        )
-        selected = np.zeros((len(items), 100), dtype=bool)
-        for row_index, numbers in enumerate(predictions):
-            selected[row_index, [int(number) for number in numbers]] = True
-        payout = evaluate_payouts(
-            np.stack(actual_rows), selected, payout_mode="per_occurrence",
-            stake=27_000, gross_payout=99_000,
-        )
-        evaluations[model_id] = evaluation
-        payouts[model_id] = payout
-    analytics = build_analytics_payload(evaluations, payouts)
-    for model in analytics["models"]:
-        model_id = model["model_id"]
-        rows_by_date = {row["target_date"]: row for row, _ in by_model[model_id]}
-        for series in model["series"]:
-            row = rows_by_date[series["date"]]
-            series.update({key: row[key] for key in ("confirmed_at_utc", "numbers", "matching_numbers", "confirmation_id")})
-            series["confirmation_kind"] = row.get("confirmation_kind", "prospective")
-
+    analytics = _confirmation_charts(by_kind["prospective"])
+    retrospective_analytics = _confirmation_charts(by_kind["retrospective"])
     analytics.update({
         "basis": "user_confirmed_top3_forecasts",
         "confirmed_count": len(records),
-        "settled_count": sum(len(items) for items in by_model.values()),
+        "settled_count": sum(row["status"] == "settled" for row in status_rows),
+        "prospective_settled_count": sum(len(items) for items in by_kind["prospective"].values()),
+        "retrospective_settled_count": sum(len(items) for items in by_kind["retrospective"].values()),
         "retrospective_count": sum(row.get("confirmation_kind") == "retrospective" for row in status_rows),
         "pending_count": sum(row["status"] == "pending" for row in status_rows),
         "unavailable_count": sum(
@@ -296,6 +317,7 @@ def _confirmed_analytics_payload(
         "latest_draw_date": latest.strftime("%Y-%m-%d"),
         "records": status_rows,
         "analytics": analytics,
+        "retrospective_analytics": retrospective_analytics,
     }
 
 
@@ -392,25 +414,21 @@ def _factored_model_payload(
     targets = pd.date_range(start, end, freq="D")
     if len(targets) > MAX_PRIZE_RANGE_DAYS:
         raise ValueError(f"A model range may contain at most {MAX_PRIZE_RANGE_DAYS} calendar days.")
-    date_set = set(dates)
+    eligible = eligible_next_draw_targets(targets, dates, include_next=True)
+    if target_end_date is None and not eligible[0]:
+        raise ValueError(f"Target {start:%Y-%m-%d} requires the preceding calendar draw and an eligible target date.")
     predictor = FactoredEBPredictor(FACTORED_EB_CONFIG) if model_id == "factored_eb" else None
     results: list[dict[str, Any]] = []
-    excluded_dates: list[str] = []
-    for target in targets:
-        origin = target - pd.Timedelta(days=1)
-        if origin not in date_set or (target <= latest and target not in date_set):
-            if target_end_date is None:
-                raise ValueError(f"Target {target:%Y-%m-%d} requires observed draws on both the target and immediately preceding date.")
-            excluded_dates.append(target.strftime("%Y-%m-%d"))
-            continue
+    for target in targets[eligible]:
+        origin = target - ONE_DAY
         if predictor is not None:
             forecast = predictor.predict_for_origin(dates, tens, units, tiers, target)
             scores = forecast.expected_counts
             window_draws = forecast.window_observed_draws
             history_start = origin - pd.Timedelta(days=FACTORED_EB_CONFIG.window_calendar_days - 1)
         else:
-            history_start = origin - pd.Timedelta(days=89)
-            mask = (dates >= history_start) & (dates <= origin)
+            history_start = target - pd.Timedelta(days=90)
+            mask = (dates >= history_start) & (dates < target)
             window_draws = int(mask.sum())
             scores = counts[mask].sum(axis=0).astype(float)
         selected = rank_top_k_ascending_tiebreak(scores, k=3)
@@ -433,8 +451,6 @@ def _factored_model_payload(
             result["uniformity_gate_passed"] = forecast.uniformity_gate_passed
             result["gated_picks"] = [f"{number:02d}" for number in forecast.gated_indices]
         results.append(result)
-    if not results:
-        raise ValueError("No eligible target dates in the requested range.")
     parameters = (
         {"window_calendar_days": 90, "score_unit": "historical_occurrences"}
         if model_id == "plain_frequency_90d" else {
@@ -455,7 +471,8 @@ def _factored_model_payload(
     return _json_safe({
         **common, "target_start_date": start.strftime("%Y-%m-%d"),
         "target_end_date": end.strftime("%Y-%m-%d"),
-        "result_count": len(results), "excluded_dates": excluded_dates, "results": results,
+        "result_count": len(results), "excluded_dates": targets[~eligible].strftime("%Y-%m-%d").tolist(),
+        "results": results,
     })
 
 
@@ -472,6 +489,10 @@ def _prize_poisson_90d_result(
             f"No completed draw is available before {target:%Y-%m-%d}."
         )
     origin = prior_origins.max()
+    if origin != target - ONE_DAY:
+        raise ValueError(
+            f"Target {target:%Y-%m-%d} requires the immediately preceding calendar draw."
+        )
     training_mask = (
         data[COUNT_TARGET].notna().to_numpy()
         & (labels >= target - pd.Timedelta(days=PRIZE_POISSON_HISTORY_DAYS))
@@ -531,10 +552,20 @@ def _prize_poisson_90d_payload(
         raise ValueError(
             f"The latest forecastable date for this source is {latest_target:%Y-%m-%d}."
         )
-    feature_start = start - pd.Timedelta(days=91)
-    data = build_prize_feature_dataset(raw, include_unlabeled=True, start=feature_start)
-    results = [_prize_poisson_90d_result(data, target, top_k) for target in targets]
-    analytics = _prize_range_analytics(prizes, results, top_k)
+    eligible = eligible_next_draw_targets(targets, prizes.index, include_next=True)
+    if target_end_date is None and not eligible[0]:
+        raise ValueError(
+            f"Target {start:%Y-%m-%d} requires the preceding calendar draw and an eligible target date."
+        )
+    forecast_targets = targets[eligible]
+    results = []
+    if len(forecast_targets):
+        feature_start = forecast_targets[0] - pd.Timedelta(days=91)
+        data = build_prize_feature_dataset(raw, include_unlabeled=True, start=feature_start)
+        results = [_prize_poisson_90d_result(data, target, top_k) for target in forecast_targets]
+    analytics = _prize_range_analytics(
+        prizes, [item for item in results if item["forecast_horizon_days"] == 1], top_k,
+    )
     common = {
         "source": source_id,
         "model": "poisson_prize_90d",
@@ -553,6 +584,7 @@ def _prize_poisson_90d_payload(
         "target_start_date": start.strftime("%Y-%m-%d"),
         "target_end_date": end.strftime("%Y-%m-%d"),
         "result_count": len(results),
+        "excluded_dates": targets[~eligible].strftime("%Y-%m-%d").tolist(),
         "results": results,
     })
 
@@ -608,7 +640,7 @@ def refresh_source() -> Any:
 
 @app.post("/api/confirmed/confirm")
 def confirm_forecast() -> Any:
-    """Timestamp a Top-3 choice, labeling confirmations made after the draw."""
+    """Timestamp a Top-3 choice using the local draw-day deadline."""
     body = request.get_json(silent=True) or {}
     try:
         model_id = body.get("model_id")
@@ -624,11 +656,21 @@ def confirm_forecast() -> Any:
         revision = datetime.now(timezone.utc).isoformat()
         frequency, _ = _load_matrices(source_id, revision)
         latest = frequency.index[-1]
-        if target > latest + pd.Timedelta(days=1) or cutoff not in frequency.index or target != cutoff + pd.Timedelta(days=1):
+        if cutoff != target - ONE_DAY or not eligible_next_draw_targets(
+            pd.DatetimeIndex([target]), frequency.index, include_next=True,
+        )[0]:
             raise ValueError("Confirmation requires an observed preceding draw and an eligible target date.")
-        if target <= latest and target not in frequency.index:
-            raise ValueError("The target draw is missing from the selected source.")
-        kind = "retrospective" if target <= latest else "prospective"
+        confirmed_at = datetime.now(timezone.utc)
+        if target.date() > confirmed_at.astimezone(DRAW_TIMEZONE).date():
+            raise ValueError("A confirmation can be recorded on the target draw date or later.")
+        kind = "retrospective"
+        if target > latest:
+            try:
+                validate_prospective_timestamp(target.date(), confirmed_at)
+            except ValueError:
+                pass
+            else:
+                kind = "prospective"
         record = {
             "record_version": 2,
             "source": source_id,
@@ -637,7 +679,7 @@ def confirm_forecast() -> Any:
             "data_through_date": cutoff.strftime("%Y-%m-%d"),
             "top_k": CONFIRMED_TOP_K,
             "numbers": numbers,
-            "confirmed_at_utc": datetime.now(timezone.utc).isoformat(),
+            "confirmed_at_utc": confirmed_at.isoformat(),
             "confirmation_kind": kind,
         }
         return jsonify({

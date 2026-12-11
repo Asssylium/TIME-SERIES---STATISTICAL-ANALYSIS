@@ -219,6 +219,11 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result.prediction_date, requested)
         self.assertEqual(result.data_through_date, requested - pd.Timedelta(days=2))
         self.assertEqual(result.forecast_horizon_days, 2)
+        frequency, _ = XSMBDataLoader().preprocess_and_build_matrices(raw)
+        totals = frequency.loc[(frequency.index >= requested - pd.Timedelta(days=30))
+                               & (frequency.index < requested)].sum()
+        expected = totals.sort_values(ascending=False, kind="stable").head(3)
+        self.assertEqual(result.forecasts["baseline"], list(expected.items()))
 
     def test_requested_date_rejects_when_no_earlier_draw_exists(self) -> None:
         with patch(

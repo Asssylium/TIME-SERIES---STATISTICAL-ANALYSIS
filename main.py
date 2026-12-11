@@ -289,7 +289,10 @@ def run_pipeline(
     for name in names:
         if name in {"baseline", "plain_frequency_90d"}:
             window = 90 if name == "plain_frequency_90d" else 30
-            forecasts[name] = BaselinePredictor(window=window).train_predict(frequency, top_k=top_k)
+            history = frequency.loc[frequency.index >= prediction_date - pd.Timedelta(days=window)]
+            if history.empty:
+                raise ValueError(f"No completed draws in the {window}-day window before {prediction_date:%Y-%m-%d}.")
+            forecasts[name] = BaselinePredictor(window=window).train_predict(history, top_k=top_k)
             score_label = f"{window}-day count"
             display_scores = [f"{score:.0f}" for _, score in forecasts[name]]
         else:

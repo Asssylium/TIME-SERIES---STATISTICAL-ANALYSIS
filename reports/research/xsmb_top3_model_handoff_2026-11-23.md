@@ -118,3 +118,25 @@ The [hit-versus-miss audit](../../work/reports/hit_miss_comparison_2026-11-22/re
 ## Reproduction map
 
 From the repository root on Windows, use the project interpreter at `.venv/Scripts/python.exe` if available. The principal historical score cache is `work/reports/poisson_model_comparison_2020_2026_daily_refit/cache/YYYY-MM-DD.npz`; the local processed source and most `work/` results may be ignored by Git, so include the relevant data files when handing the project to another AI. The main code paths are [`src/data_loader.py`](../../src/data_loader.py), [`src/features.py`](../../src/features.py), [`src/count_features.py`](../../src/count_features.py), [`src/prize_features.py`](../../src/prize_features.py), [`src/count_models.py`](../../src/count_models.py), and [`src/prize_models.py`](../../src/prize_models.py). The exact 33-strategy ROI reconciliation is [`scripts/research/roi_only_audit.py`](../../scripts/research/roi_only_audit.py); the distinct-signal test is [`scripts/research/test_independent_roi_signals.py`](../../scripts/research/test_independent_roi_signals.py). Their reports contain day-level CSVs, not just summary statistics.
+
+## Prospective Frequency 90d vs No-number-ID Poisson trial
+
+The active paired comparison keeps Frequency 90d as the default and No-number-ID Poisson as the challenger. Both Top-3 rankings are created from the exact same normalized source snapshot and written together to one immutable timestamped record. The challenger uses the same rolling 90-day target-label window and Poisson Prize features as Prize Poisson 90d, excluding only the candidate `number_id`. Each model stakes on its own three picks; repeated prize endings count once per paid occurrence. Missing daily records are not backfilled.
+
+The existing pre-result 22 November record is retained. The 8 December record remains pending until that draw settles. To record a later draw, run before 18:00 UTC+7, only for today's target date, with the source ending on yesterday; the script refuses past-date writes and refuses to overwrite an existing record:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.research.freeze_shadow_forecast --target (Get-Date -Format yyyy-MM-dd)
+```
+
+After results are available, score only valid, paired, timestamped records:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.operations.score_shadow_model_comparison
+```
+
+The scorer reports both models' paid occurrences, occurrences on picks unique to each model, and pending dates. It deliberately focuses on paired occurrence counts rather than ROI from a handful of prospective days. The existing shadow records and the separate locked Top-5 paper journal are not rewritten.
+
+### Closed prior tie-break exploration (retrospective only)
+
+The fixed rule was also replayed on the 2,443 cached Poisson 90d forecasts from 1 January 2020 through 5 November 2026. It changed 354 third picks: the replaced endings appeared 102 times on those target draws, while the replacements appeared 92 times (−10 occurrences). Across all three picks, Frequency 90d fell from 2,089 to 2,079 occurrences; at the assumed payout, ROI moved from +4.51% to +4.01%. In the 2024–5 November 2026 reuse-check period, changed picks scored 36 replacement occurrences versus 42 replaced occurrences, and overall ROI moved from +4.57% to +3.86%. The [full replay report](./frequency90_poisson_eb_tiebreak_2020_2026/report.md) includes annual results, paired daily picks, payout assumptions, and provenance. This retrospective comparison is not prospective confirmation and does not support promoting the tie-break as an improvement.

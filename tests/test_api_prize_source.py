@@ -1,6 +1,7 @@
 """The live API source must retain ordered prizes for Prize Poisson."""
 
 import unittest
+from datetime import datetime, timezone
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from pathlib import Path
@@ -129,7 +130,7 @@ class ApiPrizeSourceTests(unittest.TestCase):
 
         with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=load_missing_source):
             client = api.app.test_client()
-            for model in ("plain_frequency_90d", "factored_eb"):
+            for model in ("plain_frequency_90d", "factored_eb", "poisson_prize_90d"):
                 with self.subTest(model=model):
                     body = {"source": "live", "model": model, "top_k": 3,
                             "target_date": "2026-04-10", "target_end_date": "2026-04-13"}
@@ -151,6 +152,7 @@ class ApiPrizeSourceTests(unittest.TestCase):
                         self.assertEqual(set(row["hit_numbers"]), actual & set(row["forecast_numbers"]))
                     bad = client.post("/api/forecast", json={**body, "target_date": "2026-04-12", "target_end_date": None})
                     self.assertEqual(bad.status_code, 400)
+                    self.assertIn("preceding calendar draw", bad.get_json()["error"])
 
     def test_api_rejects_invalid_or_over_year_ranges(self):
         client = api.app.test_client()
@@ -401,7 +403,7 @@ class ApiPrizeSourceTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertEqual(response.get_json()["target_date"], "2026-04-10")
 
-    def test_prize_poisson_uses_latest_completed_draw_when_previous_day_is_missing(self):
+    def test_prize_poisson_rejects_single_target_without_previous_day(self):
         missing_raw = self.raw.loc[
             self.raw["date"] != "2026-02-16"
         ].reset_index(drop=True)
@@ -440,12 +442,52 @@ class ApiPrizeSourceTests(unittest.TestCase):
                 "target_date": "2026-02-17",
             })
 
-        self.assertEqual(response.status_code, 200, response.get_json())
-        result = response.get_json()
-        self.assertEqual(result["target_date"], "2026-02-17")
-        self.assertEqual(result["data_through_date"], "2026-02-15")
-        self.assertEqual(result["forecast_horizon_days"], 2)
-        self.assertEqual(inference_dates, [pd.Timestamp("2026-02-15")])
+        self.assertEqual(response.status_code, 400, response.get_json())
+        self.assertIn("preceding calendar draw", response.get_json()["error"])
+        self.assertEqual(inference_dates, [])
+
+    def test_prize_models_share_range_dates_and_list_skips(self):
+        # Reproduce the four missing February draw dates in the retained source.
+        missing_dates = {"2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19"}
+        raw = self.raw.loc[~self.raw.date.isin(missing_dates)].reset_index(drop=True)
+
+        class RecordingPredictor:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def fit(self, train):
+                return self
+
+            def predict_scores(self, inference):
+                return pd.Series(np.arange(100, dtype=float), index=inference.index)
+
+        def load_missing_source(loader):
+            return raw.copy()
+
+        with (
+            patch.object(XSMBDataLoader, "load_data", autospec=True,
+                         side_effect=load_missing_source),
+            patch.object(api, "PrizeLGBMPredictor", RecordingPredictor),
+        ):
+            client = api.app.test_client()
+            results = {}
+            for model in ("plain_frequency_90d", "poisson_prize_90d"):
+                response = client.post("/api/forecast", json={
+                    "source": "live", "model": model, "top_k": 3,
+                    "target_date": "2026-02-15", "target_end_date": "2026-02-22",
+                })
+                self.assertEqual(response.status_code, 200, response.get_json())
+                results[model] = response.get_json()
+
+        expected = ["2026-02-15", "2026-02-21", "2026-02-22"]
+        excluded = ["2026-02-16", "2026-02-17", "2026-02-18",
+                    "2026-02-19", "2026-02-20"]
+        for model, payload in results.items():
+            with self.subTest(model=model):
+                self.assertEqual([row["target_date"] for row in payload["results"]], expected)
+                self.assertEqual(payload["excluded_dates"], excluded)
+                self.assertEqual([row["date"] for row in payload["analytics"]["models"][0]["series"]], expected)
+                self.assertTrue(all(row["forecast_horizon_days"] == 1 for row in payload["results"]))
 
     def test_prize_poisson_rejects_range_beyond_next_unseen_date(self):
         with patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source):
@@ -459,9 +501,11 @@ class ApiPrizeSourceTests(unittest.TestCase):
         self.assertIn("latest forecastable date", response.get_json()["error"])
 
     def confirm_top3(self):
-        with patch.object(
-            XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source,
+        with (
+            patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source),
+            patch.object(api, "datetime", wraps=datetime) as clock,
         ):
+            clock.now.return_value = datetime(2026, 4, 16, 10, 59, tzinfo=timezone.utc)
             response = api.app.test_client().post("/api/confirmed/confirm", json={
                 "source": "live",
                 "model_id": "poisson_prize_90d",
@@ -472,6 +516,65 @@ class ApiPrizeSourceTests(unittest.TestCase):
             })
         self.assertEqual(response.status_code, 200, response.get_json())
         return response.get_json()["record"]
+
+    def test_stale_source_and_cutoff_cannot_make_late_confirmations_prospective(self):
+        body = {"source": "live", "model_id": "plain_frequency_90d", "top_k": 3,
+                "target_date": "2026-04-16", "data_through_date": "2026-04-15",
+                "numbers": ["01", "02", "03"]}
+        client = api.app.test_client()
+        with (
+            patch.object(XSMBDataLoader, "load_data", autospec=True, side_effect=self.load_source),
+            patch.object(api, "datetime", wraps=datetime) as clock,
+        ):
+            for instant in (datetime(2026, 4, 16, 11, tzinfo=timezone.utc),
+                            datetime(2026, 4, 17, 3, tzinfo=timezone.utc)):
+                with self.subTest(instant=instant):
+                    clock.now.return_value = instant
+                    response = client.post("/api/confirmed/confirm", json=body)
+                    self.assertEqual(response.status_code, 200, response.get_json())
+                    self.assertEqual(response.get_json()["record"]["confirmation_kind"], "retrospective")
+            clock.now.return_value = datetime(2026, 4, 15, 16, tzinfo=timezone.utc)
+            response = client.post("/api/confirmed/confirm", json=body)
+            self.assertEqual(response.status_code, 400, response.get_json())
+
+    def test_december_3_saved_december_11_stays_out_of_prospective_totals(self):
+        frequency = self.frequency.copy()
+        frequency.index = pd.date_range(end="2026-12-02", periods=len(frequency))
+        with (
+            patch.object(api, "_load_matrices", return_value=(frequency, frequency.gt(0))),
+            patch.object(api, "datetime", wraps=datetime) as clock,
+        ):
+            clock.now.return_value = datetime(2026, 12, 11, 8, tzinfo=timezone.utc)
+            response = api.app.test_client().post("/api/confirmed/confirm", json={
+                "source": "live", "model_id": "plain_frequency_90d", "top_k": 3,
+                "target_date": "2026-12-03", "data_through_date": "2026-12-02",
+                "numbers": ["01", "02", "03"],
+            })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        record = response.get_json()["record"]
+        self.assertEqual(record["confirmation_kind"], "retrospective")
+        result_day = frequency.iloc[-1].copy()
+        extended = pd.concat([frequency, pd.DataFrame([result_day],
+            index=pd.DatetimeIndex(["2026-12-03"]))])
+        payload = api._confirmed_analytics_payload([record], extended)
+        self.assertEqual(payload["analytics"]["prospective_settled_count"], 0)
+        self.assertEqual(payload["analytics"]["retrospective_settled_count"], 1)
+        self.assertEqual(payload["analytics"]["models"], [])
+        self.assertEqual(payload["retrospective_analytics"]["models"][0]["summary"]["days"], 1)
+
+    def test_legacy_stale_confirmation_is_reclassified_during_settlement(self):
+        record = self.confirm_top3()
+        record["confirmed_at_utc"] = "2026-04-17T03:00:00+00:00"
+        record["confirmation_id"] = api._confirmation_digest(record)
+        raw = pd.concat([self.raw, self.raw.tail(1).assign(date="2026-04-16")], ignore_index=True)
+        with patch.object(XSMBDataLoader, "load_data", return_value=raw):
+            response = api.app.test_client().post("/api/confirmed/settle", json={"forecasts": [record]})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        payload = response.get_json()
+        self.assertEqual(payload["records"][0]["confirmation_kind"], "retrospective")
+        self.assertEqual(payload["analytics"]["models"], [])
+        self.assertEqual(payload["retrospective_analytics"]["models"][0]["summary"]["days"], 1)
+        self.assertEqual(record["confirmation_kind"], "prospective")
 
     def test_confirmation_accepts_prospective_top3_and_rejects_ineligible_target(self):
         record = self.confirm_top3()
@@ -517,7 +620,8 @@ class ApiPrizeSourceTests(unittest.TestCase):
         payload = response.get_json()
         self.assertEqual(payload["analytics"]["retrospective_count"], 3)
         self.assertEqual(payload["analytics"]["settled_count"], 3)
-        self.assertEqual({item["model_id"] for item in payload["analytics"]["models"]},
+        self.assertEqual(payload["analytics"]["models"], [])
+        self.assertEqual({item["model_id"] for item in payload["retrospective_analytics"]["models"]},
                          {"poisson_prize_90d", "plain_frequency_90d", "factored_eb"})
         actual = self.frequency.loc[pd.Timestamp("2026-04-15")]
         expected_occurrences = sum(int(actual[f"{n:02d}"]) for n in (1, 2, 3))

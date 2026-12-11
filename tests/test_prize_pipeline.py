@@ -48,7 +48,7 @@ class PrizePipelineTests(unittest.TestCase):
         pd.testing.assert_frame_equal(full.iloc[:4000].drop(columns=COUNT_TARGET), prefix.drop(columns=COUNT_TARGET))
         altered = self.raw.copy()
         for column in PRIZE_COLUMNS:
-            altered.loc[40:, column] = "0"
+            altered.loc[40:, column] = "1"
         changed = build_prize_feature_dataset(altered, include_unlabeled=True)
         pd.testing.assert_frame_equal(full.iloc[:4000].drop(columns=COUNT_TARGET), changed.iloc[:4000].drop(columns=COUNT_TARGET))
         tail = build_prize_feature_dataset(self.raw, start=self.raw.date.iloc[40], include_unlabeled=True)
@@ -60,6 +60,14 @@ class PrizePipelineTests(unittest.TestCase):
         data = build_prize_feature_dataset(raw, include_unlabeled=True)
         self.assertTrue(data.xs(self.raw.date.iloc[14])[COUNT_TARGET].isna().all())
         self.assertTrue(data.xs(self.raw.date.iloc[16]).slot_01_previous_day_match.eq(-1).all())
+
+    def test_all_zero_archive_placeholder_is_rejected(self) -> None:
+        raw = self.raw.copy()
+        raw.loc[0, list(PRIZE_COLUMNS)] = "0"
+        with self.assertRaisesRegex(ValueError, "All-zero prize placeholder"):
+            normalize_prizes(raw)
+        raw.loc[0, "special"] = "10000"
+        self.assertEqual(normalize_prizes(raw).iloc[0]["prize1"], "00000")
 
     def test_prize_validation_rejects_wrong_schema_and_width(self) -> None:
         for raw in [self.raw.drop(columns="special"), self.raw.assign(special="123456"),

@@ -6,13 +6,13 @@ from pathlib import Path
 import sys
 
 from src.data_loader import XSMBDataLoader
-from src.paper_trading import Ledger, checked_protocol, export_report, initialize, record_forecast, settle
+from src.paper_trading import ROOT, Ledger, checked_protocol, export_report, initialize, record_forecast, settle
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['init', 'run', 'status', 'verify'])
-    parser.add_argument('--directory', type=Path, default=Path(__file__).resolve().parent/'reports/paper_trial')
+    parser.add_argument('--directory', type=Path, default=ROOT / 'reports/paper_trial')
     args = parser.parse_args(argv)
     if args.command != 'init' and not (args.directory/'journal.sqlite3').exists():
         parser.error('No journal exists. Run init first.')

@@ -16,6 +16,7 @@ import pandas as pd
 
 from src.count_features import COUNT_TARGET, build_count_feature_dataset
 from src.data_loader import XSMBDataLoader
+from src.forecast_timing import eligible_next_draw_targets
 from src.diagnostics import evaluate_payouts, rank_top_k
 from src.features import build_feature_dataset
 from src.models import LGBMPredictor, TARGET
@@ -84,7 +85,7 @@ def main() -> None:
             f"{latest_source_date:%Y-%m-%d}."
         )
     dates = pd.date_range(args.start_date, end)
-    valid = dates.isin(frequency.index) & (dates - pd.Timedelta(days=1)).isin(frequency.index)
+    valid = eligible_next_draw_targets(dates, frequency.index)
     targets = dates[valid]
     if targets.empty:
         raise ValueError("No dates with both a target outcome and its preceding calendar draw.")

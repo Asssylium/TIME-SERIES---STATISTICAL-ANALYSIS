@@ -254,8 +254,11 @@ records 1,503 versus 1,438 paid occurrences on 1,745 dates through 5 November
 The browser's Chart page has two explicitly separated Top-3 views. **Confirmed
 forecasts** is the default prospective journal. After a single unresolved
 90-day frequency forecast is run, checking **Confirm this Top-3 forecast** asks
-the API to verify that the target draw is still absent and then timestamps the
-three numbers. The immutable confirmation record is stored in browser
+the API to verify that the target draw is still absent and timestamps the
+three numbers. It is prospective **only if saved on the target date before 18:00
+UTC+7**; stale source data cannot turn an older date into a prospective entry.
+Late entries and legacy records with late timestamps are labeled retrospective
+and have separate settled performance totals. The immutable confirmation record is stored in browser
 `localStorage`. On later visits, `POST /api/confirmed/settle` compares only those
 saved confirmations with available real draws. Unconfirmed dates are not
 treated as bets or losses and are excluded from hit rate, stake, profit, and
@@ -266,8 +269,9 @@ another selected date and model. Past dates are explicitly labeled
 retrospective; adding one is not evidence of a pre-draw commitment.
 
 Switch the Chart basis to **Assume every draw date** to run the historical
-walk-forward view. It treats every settled draw date in the selected period as
-an assumed forecast and remains fixed to Top-3. Its controls, results, model
+walk-forward view. It treats every eligible settled draw date in the selected period as
+an assumed forecast and remains fixed to Top-3. Selected models are scored on
+the intersection of eligible dates, and the dashboard lists skipped dates. Its controls, results, model
 filter, and CSV export are independent from the confirmed journal so historical
 assumptions are never presented as user-confirmed performance.
 
@@ -277,9 +281,9 @@ the saved confirmations. Export the confirmation ledger CSV from the Chart page
 when a portable copy is needed. The separate SQLite paper journal remains the
 stronger append-only local audit workflow.
 
-`poisson_prize_90d` accepts a historical `target_date` and uses the latest
-completed draw strictly before that target. Missing calendar dates remain
-unobserved and are excluded from scoring. Add `target_end_date` to run an inclusive
+`poisson_prize_90d` accepts a historical `target_date` only if the immediately
+preceding calendar day's draw is present. The same rule applies to Frequency 90d.
+Missing calendar dates remain unobserved and are excluded from scoring. Add `target_end_date` to run an inclusive
 walk-forward range; every date is independently refitted with labels strictly
 before its target. Range end dates must be after the start date, and dashboard
 queries are limited to 365 calendar days. The dashboard automatically splits
@@ -417,6 +421,8 @@ Available `--model` values are `plain_frequency_90d` (default), `baseline` (olde
 
 The paper journal is the only workflow in this repository with a defined daily schedule. It is simulation only; it does not place bets or send predictions externally.
 
+The existing journal at `reports/paper_trial/journal.sqlite3` is the original **2026-10-30 to 2027-01-27 Top-5 trial**, with its immutable **23,000 VND stake per pick and 80,000 VND gross payout per occurrence**. These are not the current guide's Top-3 27,000/99,000 terms. The wrapper automatically uses the archived frozen runtime for this journal; do not change its protocol or use the current Python entry point to run it. Missing forecast dates are coverage failures, not losses. The journal is append-only: later settlements or forecasts must remain in it rather than restoring an older snapshot.
+
 Initialize once, preferably before **18:00 UTC+7**:
 
 ```powershell
@@ -444,7 +450,7 @@ Inspect or verify the journal at any time:
 .\run_paper.ps1 verify
 ```
 
-To install the Windows scheduled task, initialize the journal first, then run:
+To install or repair the Windows scheduled task for this journal, run:
 
 ```powershell
 .\install_paper_schedule.ps1
@@ -458,13 +464,13 @@ Disable-ScheduledTask -TaskName 'XSMB-Paper-90Day-Trial'
 Enable-ScheduledTask -TaskName 'XSMB-Paper-90Day-Trial'
 ```
 
-The local `run_paper.ps1` wrapper uses machine-specific Python/dependency paths. On another machine, configure those paths first, or use the Python entry point directly:
+The local `run_paper.ps1` wrapper selects the archived frozen runtime for the existing 2026-10-30 journal. A **new, separate journal** may use the current Python entry point and its own newly frozen protocol:
 
 ```powershell
-py -m scripts.operations.paper_trade init
-py -m scripts.operations.paper_trade run
-py -m scripts.operations.paper_trade status
-py -m scripts.operations.paper_trade verify
+py -m scripts.operations.paper_trade init --directory work/new_paper_trial
+py -m scripts.operations.paper_trade run --directory work/new_paper_trial
+py -m scripts.operations.paper_trade status --directory work/new_paper_trial
+py -m scripts.operations.paper_trade verify --directory work/new_paper_trial
 ```
 
 ### Research and historical backtests

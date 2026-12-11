@@ -93,7 +93,7 @@ class PaperJournalTests(unittest.TestCase):
         self.assertEqual(report['models']['prize_poisson']['profit'],payout['profit'])
 
     def test_future_results_and_stale_previous_day_rejected(self) -> None:
-        for raw in [self.result_raw('00'), self.raw.iloc[:-1]]:
+        for raw in [self.result_raw('10'), self.raw.iloc[:-1]]:
             with self.assertRaises(ValueError):
                 record_forecast(self.ledger,raw)
         self.assertIsNone(self.ledger.get('forecast','2026-10-30'))
@@ -118,7 +118,7 @@ class PaperJournalTests(unittest.TestCase):
     def test_source_correction_cannot_rewrite_results(self) -> None:
         self.record()
         self.now.return_value=moment(20)
-        settle(self.ledger,self.result_raw('00'))
+        settle(self.ledger,self.result_raw('10'))
         old=self.ledger.get('result','2026-10-30')
         with self.assertRaisesRegex(ValueError,'NOT overwritten'):
             settle(self.ledger,self.result_raw('01'))
@@ -127,7 +127,7 @@ class PaperJournalTests(unittest.TestCase):
     def test_historical_revision_blocks_next_forecast(self) -> None:
         self.record()
         self.now.return_value=moment(16,31)
-        raw=self.result_raw('00')
+        raw=self.result_raw('10')
         raw.loc[0,'special']='12345' if raw.loc[0,'special']!='12345' else '54321'
         with self.assertRaisesRegex(ValueError,'Historical source revision'):
             record_forecast(self.ledger,raw)

@@ -293,15 +293,12 @@ def write_report(
     primary = daily.loc[daily.strategy.eq("frequency_90d")].sort_values("date")
     occurrences = primary.expected_occurrences_random_ties.to_numpy(dtype=float)
     baseline = DRAW_COUNT * TOP_K / 100
-    robust_intervals = {}
-    for block_length in (7, 90):
-        low, high = block_bootstrap_mean_interval(
-            occurrences - baseline,
-            block_length=block_length,
-            n_resamples=bootstrap_resamples,
-            seed=20261105 + block_length,
-        )
-        robust_intervals[str(block_length)] = {"low": low, "high": high}
+    metrics = summary.set_index("strategy")
+    primary_metrics = metrics.loc["frequency_90d"]
+    low_7, high_7 = primary_metrics[["occurrence_delta_block95_low_7d", "occurrence_delta_block95_high_7d"]]
+    low_90, high_90 = block_bootstrap_mean_interval(
+        occurrences - baseline, block_length=90, n_resamples=bootstrap_resamples, seed=20261195,
+    )
     five_year = daily.loc[daily.strategy.eq("frequency_5y")].sort_values("date")
     paired = (
         primary.expected_occurrences_random_ties.to_numpy(dtype=float)
@@ -314,7 +311,6 @@ def write_report(
         seed=20261201,
     )
 
-    metrics = summary.set_index("strategy")
     early = eras.loc[
         eras.strategy.eq("frequency_90d"),
         ["era", "days", "expected_occurrences_per_day"],
@@ -330,9 +326,8 @@ def write_report(
         f"lượt/ngày** khi hòa điểm được chia ngẫu nhiên công bằng; mốc chọn đều là **{baseline:.4f}** "
         f"(27 kết quả × 3/100). Chênh lệch: **{metrics.loc['frequency_90d', 'delta_occurrences_vs_uniform']:+.4f} "
         "lượt/ngày**.",
-        f"- Khoảng block-bootstrap 95% cho chênh lệch với mốc đều: **{robust_intervals['7']['low']:+.4f} đến "
-        f"{robust_intervals['7']['high']:+.4f}** (khối 7 ngày) và **{robust_intervals['90']['low']:+.4f} đến "
-        f"{robust_intervals['90']['high']:+.4f}** (khối 90 ngày).",
+        f"- Khoảng block-bootstrap 95% cho chênh lệch với mốc đều: **{low_7:+.4f} đến "
+        f"{high_7:+.4f}** (khối 7 ngày) và **{low_90:+.4f} đến {high_90:+.4f}** (khối 90 ngày).",
         f"- Tỷ lệ ngày hit là **{metrics.loc['frequency_90d', 'expected_hit_rate']:.2%}** so với "
         f"**{metrics.loc['frequency_90d', 'random_hit_rate_conditional']:.2%}** của chọn ngẫu nhiên; "
         f"chênh lệch block-bootstrap 95% theo khối 7 ngày là "

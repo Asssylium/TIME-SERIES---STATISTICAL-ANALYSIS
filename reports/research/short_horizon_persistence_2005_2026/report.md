@@ -4,7 +4,7 @@
 
 - Walk-forward có **5,774 ngày dự báo**, từ **2010-09-30** đến **2026-11-04**; mỗi dự báo chỉ dùng kết quả trước ngày mục tiêu.
 - Top-3 tần suất 90 ngày đạt **0.8424 lượt/ngày** khi hòa điểm được chia ngẫu nhiên công bằng; mốc chọn đều là **0.8100** (27 kết quả × 3/100). Chênh lệch: **+0.0324 lượt/ngày**.
-- Khoảng block-bootstrap 95% cho chênh lệch với mốc đều: **+0.0097 đến +0.0544** (khối 7 ngày) và **+0.0064 đến +0.0590** (khối 90 ngày).
+- Khoảng block-bootstrap 95% cho chênh lệch với mốc đều: **+0.0110 đến +0.0558** (khối 7 ngày) và **+0.0064 đến +0.0590** (khối 90 ngày).
 - Tỷ lệ ngày hit là **57.22%** so với **56.18%** của chọn ngẫu nhiên; chênh lệch block-bootstrap 95% theo khối 7 ngày là **-0.20% đến +2.20%**, còn chứa 0.
 - So với tần suất 5 năm, chênh lệch ghép cặp là **+0.0297 lượt/ngày**, block-bootstrap 95% (khối 90 ngày) **+0.0026 đến +0.0587**; khoảng này không chứa 0 ở mức bootstrap chưa hiệu chỉnh.
 

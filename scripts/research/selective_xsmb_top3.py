@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from scripts.backtests.build_poisson_score_cache import CACHE, read_cached_scores, score_cache_digest
 from src.data_loader import NUMBER_COLUMNS, XSMBDataLoader
 from src.diagnostics import evaluate_payouts
 from src.prize_features import normalize_prizes
@@ -21,7 +22,7 @@ from src.prize_features import normalize_prizes
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = Path(__file__).with_name("selective_xsmb_top3_config.json")
-OUTPUT = ROOT / "reports/research/selective_xsmb_top3_2022_2026"
+OUTPUT = ROOT / "work/reports/selective_xsmb_top3_2022_2026"
 BASELINES = ("frequency_90d", "poisson_prize_90d")
 
 
@@ -53,7 +54,7 @@ def candidates(config: dict) -> dict[str, tuple[list[float], int]]:
     return result
 
 
-def build_daily(frequency: pd.DataFrame, cache: Path, config: dict) -> pd.DataFrame:
+def build_daily(frequency: pd.DataFrame, cache: Path, config: dict, *, cache_digest: str | None = None) -> pd.DataFrame:
     dates = frequency.index
     counts = frequency.loc[:, NUMBER_COLUMNS].to_numpy(dtype=np.int64)
     if not np.all(counts.sum(axis=1) == 27):
@@ -71,10 +72,7 @@ def build_daily(frequency: pd.DataFrame, cache: Path, config: dict) -> pd.DataFr
         raw_scores = {alpha: frequency_scores(dates, counts, target,
                        config["frequency_windows_calendar_days"], alpha)
                       for alpha in config["uniform_prior_observed_days"]}
-        with np.load(cache / f"{key}.npz", allow_pickle=False) as archive:
-            poisson = np.asarray(archive["prize"], dtype=float)
-        if poisson.shape != (100,) or not np.isfinite(poisson).all():
-            raise ValueError(f"Invalid Poisson cache for {key}")
+        poisson = read_cached_scores(cache / f"{key}.npz", "prize", cache_digest)
         score_map = {"frequency_90d": raw_scores[0][1], "poisson_prize_90d": poisson}
         score_map.update({name: np.asarray(weights) @ raw_scores[alpha]
                           for name, (weights, alpha) in variants.items()})
@@ -232,20 +230,24 @@ def write_report(output: Path, choices: pd.DataFrame, yearly: pd.DataFrame,
               f"The balanced unsmoothed blend returned {percent(blend_row.roi)} ROI, versus {percent(frequency_row.roi)} for plain 90-day frequency and {percent(poisson_row.roi)} for Poisson. Their paid occurrences were {blend_row.paid_occurrences:,}, {frequency_row.paid_occurrences:,}, and {poisson_row.paid_occurrences:,}, respectively. The ungated annual strategy choice returned {percent(ungated_row.roi)} overall, versus {percent(frequency_row.roi)} for always using 90-day frequency. In 2026 it chose {choices.loc[choices.year.eq(2026), 'best_candidate'].iloc[0]}, yielding {percent(yearly.loc[yearly.year.eq(2026) & yearly.strategy.eq('annual_choice_no_gate'), 'roi'].iloc[0])} versus {percent(yearly.loc[yearly.year.eq(2026) & yearly.strategy.eq('frequency_90d'), 'roi'].iloc[0])} for frequency. Selection without abstention did not help on these years. All nine blend results and yearly drawdowns are in the CSV files; apparent winners among them are descriptive, not independent confirmation.", "",
               "## Reproduce", "", "From the repository root in PowerShell:", "",
               "```powershell", ".venv/Scripts/python.exe -m unittest tests.test_selective_xsmb_top3 -v", ".venv/Scripts/python.exe -m scripts.research.selective_xsmb_top3", "```", "",
-              "The script reads the frozen JSON and local Poisson score archive. If the archive must be rebuilt, its existing runner is `work/reports/poisson_model_comparison_2020_2026_daily_refit/runner.py`; use the same frozen source and date range, and expect a costly daily LightGBM refit. `daily_candidates.csv`, `annual_selection.json`, `yearly.csv`, `overall.csv`, and `provenance.json` contain the auditable results. Historical archive reuse and earlier research on overlapping dates mean a future paper trial is needed to assess genuine out-of-sample ROI.", ""]
+              "Rebuild the score cache with `python -m scripts.backtests.build_poisson_score_cache`. `daily_candidates.csv`, `annual_selection.json`, `yearly.csv`, `overall.csv`, and `provenance.json` contain the auditable results. Historical archive reuse and earlier research on overlapping dates mean a future paper trial is needed to assess genuine out-of-sample ROI.", ""]
     (output / "report.md").write_text("\n".join(lines), encoding="utf-8")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=CONFIG)
+    parser.add_argument("--poisson-cache", type=Path)
+    parser.add_argument("--allow-legacy-cache", action="store_true")
     parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
-    source, cache = ROOT / config["source"], ROOT / config["poisson_cache"]
+    source = ROOT / config["source"]
+    cache = args.poisson_cache or (ROOT / config["poisson_cache"] if args.allow_legacy_cache else CACHE)
+    cache_digest = score_cache_digest(source, cache, allow_legacy=args.allow_legacy_cache)
     raw = XSMBDataLoader(url=source.resolve().as_uri()).load_data()
     frequency, _ = XSMBDataLoader().preprocess_and_build_matrices(normalize_prizes(raw).reset_index())
-    daily = build_daily(frequency, cache, config)
+    daily = build_daily(frequency, cache, config, cache_digest=cache_digest)
     choices, yearly, overall = evaluate(daily, config)
     args.output.mkdir(parents=True, exist_ok=True)
     daily.to_csv(args.output / "daily_candidates.csv", index=False)
@@ -254,6 +256,7 @@ def main() -> None:
     overall.to_csv(args.output / "overall.csv", index=False)
     provenance = {"config_sha256": hashlib.sha256(args.config.read_bytes()).hexdigest(),
                   "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                  "poisson_cache_protocol_sha256": cache_digest,
                   "poisson_cache_count": len(list(cache.glob("*.npz"))),
                   "candidate_names": sorted(daily.strategy.unique()),
                   "common_dates": int(daily.date.nunique()),

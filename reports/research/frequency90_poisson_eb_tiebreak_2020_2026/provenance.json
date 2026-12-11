@@ -1,0 +1,22 @@
+{
+  "source": "data\\processed\\xsmb_prizes_2026-11-06.csv",
+  "source_sha256": "24b847a8b4f3db5acecbc9f93c8b6478b617460401b4000cf842f5dc7e46f9cc",
+  "source_last_draw": "2026-11-05",
+  "poisson_cache": "work\\reports\\poisson_model_comparison_2020_2026_daily_refit\\cache",
+  "poisson_cache_forecasts": 2443,
+  "factored_eb_config": {
+    "window_calendar_days": 365,
+    "alpha": 5000.0,
+    "grouping": "pooled",
+    "uniformity_pvalue_threshold": 0.01,
+    "ev_margin_delta": 0.003,
+    "max_picks": 3,
+    "stake_per_pick": 27000,
+    "gross_payout_per_occurrence": 99000,
+    "min_history_draws": 90
+  },
+  "frequency_window_calendar_days": 90,
+  "rule": "Keep Frequency 90d's first two picks. Only consider numbers tied at the Frequency 90d third-place cutoff; switch from the lower-numbered baseline pick only when both cached Poisson 90d and Factored EB scores are strictly higher. Multiple qualifying replacements use best worst rank, then rank sum, then lower number.",
+  "validation_warning": "Historical exploratory replay, not prospective confirmation. The 2024+ reuse-check dates have already been inspected in repository research; all figures are subject to backtest selection bias.",
+  "reference_frequency90_reconciliation": "work\\reports\\three_model_5yr_comparison\\daily.csv"
+}
